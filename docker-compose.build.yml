@@ -1,0 +1,17 @@
+services:
+  internxt-drive-headless:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INTERNXT_DRIVE_HEADLESS_VERSION: ${INTERNXT_DRIVE_HEADLESS_VERSION:-}
+    image: ${INTERNXT_DRIVE_HEADLESS_IMAGE:-localhost/internxt-drive-headless}:${INTERNXT_DRIVE_HEADLESS_TAG:-local}
+
+  internxt-drive-mcp:
+    profiles: ["mcp"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INTERNXT_DRIVE_HEADLESS_VERSION: ${INTERNXT_DRIVE_HEADLESS_VERSION:-}
+    image: ${INTERNXT_DRIVE_HEADLESS_IMAGE:-localhost/internxt-drive-headless}:${INTERNXT_DRIVE_HEADLESS_TAG:-local}

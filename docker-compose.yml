@@ -1,0 +1,77 @@
+services:
+  internxt-drive-headless:
+    image: ${INTERNXT_DRIVE_HEADLESS_IMAGE:-ghcr.io/saschaedwinzander/internxt-drive-headless}:${INTERNXT_DRIVE_HEADLESS_TAG:-latest}
+    pull_policy: ${INTERNXT_DRIVE_HEADLESS_PULL_POLICY:-missing}
+    container_name: internxt-drive-headless
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+    devices:
+      - /dev/fuse:/dev/fuse
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - label=disable
+    environment:
+      CREDS_FILE: /root/.config/internxt-drive-headless/creds.json
+      MOUNTPOINT: /root/internxt
+      ALLOW_OTHER: ${ALLOW_OTHER:-true}
+      AUTO_UNMOUNT: ${AUTO_UNMOUNT:-true}
+      NO_BACKUPS: ${NO_BACKUPS:-false}
+      WORKSPACE: ${WORKSPACE:-}
+      STAGING_DIR: ${STAGING_DIR:-}
+      STAGING_MAX_BYTES: ${STAGING_MAX_BYTES:-}
+      UPLOAD_CONCURRENCY: ${UPLOAD_CONCURRENCY:-}
+      UPLOAD_MAX_RETRIES: ${UPLOAD_MAX_RETRIES:-}
+      UPLOAD_RETRY_BACKOFF_MS: ${UPLOAD_RETRY_BACKOFF_MS:-}
+      UPLOAD_TIMEOUT_SECS: ${UPLOAD_TIMEOUT_SECS:-}
+      SYNC_ON_CLOSE: ${SYNC_ON_CLOSE:-}
+      IGNORE_METADATA_ERRORS: ${IGNORE_METADATA_ERRORS:-false}
+      FUSE_DEBUG_IO: ${FUSE_DEBUG_IO:-false}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - ${INTERNXT_CREDS_FILE:-${HOME}/.config/internxt-drive-headless/creds.json}:/root/.config/internxt-drive-headless/creds.json:ro
+      - type: bind
+        source: ${INTERNXT_MOUNTPOINT:-${HOME}/internxt}
+        target: /root/internxt
+        bind:
+          propagation: rshared
+      - drive-data:/root/.local/share/internxt-drive-headless
+      - drive-cache:/root/.cache/internxt-drive-headless
+
+  internxt-drive-mcp:
+    image: ${INTERNXT_DRIVE_HEADLESS_IMAGE:-ghcr.io/saschaedwinzander/internxt-drive-headless}:${INTERNXT_DRIVE_HEADLESS_TAG:-latest}
+    pull_policy: ${INTERNXT_DRIVE_HEADLESS_PULL_POLICY:-missing}
+    container_name: internxt-drive-mcp
+    profiles: ["mcp"]
+    restart: unless-stopped
+    tty: false
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CREDS_FILE: /root/.config/internxt-drive-headless/creds.json
+      MCP_TRANSPORT: ${MCP_TRANSPORT:-http}
+      MCP_BIND: ${MCP_BIND:-0.0.0.0:8080}
+      MCP_ENABLE_WRITING: ${MCP_ENABLE_WRITING:-false}
+      MCP_ALLOW_DESTRUCTIVE: ${MCP_ALLOW_DESTRUCTIVE:-false}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_NO_AUTH: ${MCP_NO_AUTH:-false}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-*}
+      MCP_MAX_READ_BYTES: ${MCP_MAX_READ_BYTES:-1048576}
+      MCP_NO_SYNC: ${MCP_NO_SYNC:-false}
+      WORKSPACE: ${WORKSPACE:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "${MCP_BIND_HOST:-127.0.0.1}:${MCP_PORT:-8080}:8080"
+    volumes:
+      - ${INTERNXT_CREDS_FILE:-${HOME}/.config/internxt-drive-headless/creds.json}:/root/.config/internxt-drive-headless/creds.json:ro
+      - drive-data:/root/.local/share/internxt-drive-headless
+    command: ["mcp"]
+
+volumes:
+  drive-data:
+  drive-cache:

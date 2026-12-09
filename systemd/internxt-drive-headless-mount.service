@@ -1,0 +1,19 @@
+[Unit]
+Description=Internxt Drive Headless FUSE Mount
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=RUST_LOG=info
+Environment=MOUNTPOINT=%h/Internxt
+EnvironmentFile=-%h/.config/internxt-drive-headless/mount.env
+ExecStart=%h/.local/bin/internxt-drive-headless $GLOBAL_ARGS mount --auto-unmount $MOUNT_ARGS ${MOUNTPOINT}
+ExecStop=-/usr/bin/fusermount3 -u ${MOUNTPOINT}
+ExecStopPost=-/usr/bin/fusermount3 -uz ${MOUNTPOINT}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

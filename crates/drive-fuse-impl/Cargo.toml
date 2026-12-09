@@ -1,0 +1,26 @@
+[package]
+name = "drive-fuse-impl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Linux FUSE filesystem implementation for internxt-drive-headless"
+
+[dependencies]
+drive-api = { path = "../drive-api" }
+fuser = { version = "0.15", default-features = false, features = ["abi-7-31"] }
+tokio = { version = "1", features = ["rt", "sync"] }
+dashmap = "6"
+chrono = { version = "0.4", features = ["serde"] }
+libc = "0.2"
+tracing = "0.1"
+
+[dev-dependencies]
+drive-http-impl = { path = "../drive-http-impl" }
+drive-sqlite-impl = { path = "../drive-sqlite-impl" }
+drive-storage-impl = { path = "../drive-storage-impl" }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+wiremock = "0.6"
+

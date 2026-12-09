@@ -1,0 +1,8 @@
+/target
+/dist
+/.idea/
+/.vscode/
+*.log
+.env
+.env.local
+creds.json

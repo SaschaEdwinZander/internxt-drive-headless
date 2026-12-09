@@ -1,0 +1,42 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in internxt-drive-headless
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Exact CLI command, mount flags, or container/systemd setup.
+      placeholder: |
+        1. Run `internxt-drive-headless ...`
+        2. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `internxt-drive-headless -V`
+      placeholder: "internxt-drive-headless 0.4.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Linux distribution, kernel version, FUSE3 version, Docker/Podman or native binary.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Attach sanitized logs (e.g. `RUST_LOG=debug` or `--fuse-debug-io`). Never paste credentials, tokens, or mnemonics!
+      render: text

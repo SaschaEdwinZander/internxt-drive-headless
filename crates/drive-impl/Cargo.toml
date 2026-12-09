@@ -1,0 +1,22 @@
+[package]
+name = "drive-impl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core application service implementations (Auth, Sync, Drive) for internxt-drive-headless"
+
+[dependencies]
+drive-api = { path = "../drive-api" }
+async-trait = "0.1"
+tokio = { version = "1", features = ["fs", "sync", "time", "rt"] }
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tempfile = "3"
+
+[dev-dependencies]
+drive-http-impl = { path = "../drive-http-impl" }
+drive-sqlite-impl = { path = "../drive-sqlite-impl" }
+wiremock = "0.6"
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }

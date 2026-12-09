@@ -1,0 +1,10 @@
+target/
+dist/
+.git/
+.github/
+.idea/
+.vscode/
+*.log
+.env
+.env.*
+creds.json

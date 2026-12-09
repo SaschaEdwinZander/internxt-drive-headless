@@ -1,0 +1,16 @@
+[package]
+name = "drive-sqlite-impl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SQLite MetadataRepository implementation for internxt-drive-headless"
+
+[dependencies]
+drive-api = { path = "../drive-api" }
+async-trait = "0.1"
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

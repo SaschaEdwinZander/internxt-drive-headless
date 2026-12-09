@@ -1,0 +1,22 @@
+[package]
+name = "drive-mcp-impl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Model Context Protocol (MCP) server implementation for internxt-drive-headless"
+
+[dependencies]
+drive-api = { path = "../drive-api" }
+rmcp = { version = "3", features = ["transport-io", "transport-streamable-http-server"] }
+axum = "0.8"
+base64 = "0.22"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+
+[dev-dependencies]
+async-trait = "0.1"
+drive-http-impl = { path = "../drive-http-impl" }

@@ -1,0 +1,25 @@
+[package]
+name = "drive-storage-impl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local credentials store, block read cache, and write staging implementation"
+
+[dependencies]
+drive-api = { path = "../drive-api" }
+async-trait = "0.1"
+tokio = { version = "1", features = ["fs", "io-util", "sync", "rt"] }
+dashmap = "6"
+chrono = { version = "0.4", features = ["serde"] }
+serde_json = "1"
+rand = "0.8"
+tracing = "0.1"
+
+[dev-dependencies]
+drive-http-impl = { path = "../drive-http-impl" }
+drive-sqlite-impl = { path = "../drive-sqlite-impl" }
+tempfile = "3"
+wiremock = "0.6"
+hex = "0.4"
+tokio = { version = "1", features = ["full"] }
