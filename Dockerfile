@@ -1,4 +1,4 @@
-FROM rockylinux:9 AS builder
+FROM rockylinux:10 AS builder
 
 RUN dnf -y install --setopt=install_weak_deps=False --allowerasing \
         gcc \
@@ -29,7 +29,7 @@ RUN if [ -n "$INTERNXT_DRIVE_HEADLESS_VERSION" ]; then export INTERNXT_DRIVE_HEA
     && strip /build/target/release/internxt-drive-headless
 
 
-FROM rockylinux:9
+FROM rockylinux:10
 
 LABEL org.opencontainers.image.title="internxt-drive-headless" \
       org.opencontainers.image.description="Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server" \
