@@ -2,6 +2,7 @@
 name = "drive-mcp-impl"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Model Context Protocol (MCP) server implementation for internxt-drive-headless"

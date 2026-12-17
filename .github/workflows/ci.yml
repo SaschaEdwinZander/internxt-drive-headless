@@ -36,6 +36,40 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+  msrv:
+    name: MSRV Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Read MSRV from Cargo.toml
+        id: msrv
+        run: |
+          msrv="$(awk '
+            /^\[workspace\.package\]/ { in_ws=1; next }
+            /^\[/ { in_ws=0 }
+            in_ws && /^[[:space:]]*rust-version[[:space:]]*=/ {
+              gsub(/.*=[[:space:]]*"/, "")
+              gsub(/".*/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)"
+          test -n "$msrv"
+          echo "version=${msrv}" >> "$GITHUB_OUTPUT"
+
+      - name: Install MSRV Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check workspace against MSRV
+        run: cargo check --workspace --all-targets --locked
+
   audit:
     name: Security Audit
     runs-on: ubuntu-latest

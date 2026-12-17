@@ -2,6 +2,7 @@
 name = "drive-storage-impl"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Local credentials store, block read cache, and write staging implementation"

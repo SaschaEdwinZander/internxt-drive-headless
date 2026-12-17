@@ -2,6 +2,7 @@
 name = "drive-http-impl"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "HTTP client and Storage Bridge implementation for internxt-drive-headless"

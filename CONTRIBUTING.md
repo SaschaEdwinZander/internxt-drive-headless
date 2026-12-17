@@ -8,7 +8,7 @@ Before making protocol or architectural changes, please read the technical speci
 
 ## Development Setup
 
-- **Rust MSRV:** 1.85+ (Edition 2024)
+- **Rust MSRV:** 1.94+ (Edition 2024)
 - **System dependencies:** Linux with a C compiler (`gcc`/`cc`) for bundled `sqlite3`, plus `fuse3` / `fusermount3` at runtime for FUSE mounts.
 
 ## Verification Checklist

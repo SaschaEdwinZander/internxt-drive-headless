@@ -42,7 +42,7 @@ Headless Rust client for Internxt Drive — featuring a native Linux FUSE mount,
 
 - **Linux** with FUSE support (`fusermount3` / `fuse3` package at runtime for `mount`)
 - **For building from source:**
-  - Rust toolchain **1.85+** (`cargo`, `rustc`, Rust Edition 2024)
+  - Rust toolchain **1.94+** (`cargo`, `rustc`, Rust Edition 2024)
   - C compiler (`gcc` / `cc`, for bundled `sqlite3`)
   - Optional: `strip` and `sha256sum` (used by `assemble.sh` if installed)
 
