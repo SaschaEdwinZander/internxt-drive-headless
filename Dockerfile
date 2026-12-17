@@ -1,4 +1,4 @@
-FROM rockylinux:9 AS builder
+FROM rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4 AS builder
 
 RUN dnf -y install --setopt=install_weak_deps=False --allowerasing \
         gcc \
@@ -29,7 +29,7 @@ RUN if [ -n "$INTERNXT_DRIVE_HEADLESS_VERSION" ]; then export INTERNXT_DRIVE_HEA
     && strip /build/target/release/internxt-drive-headless
 
 
-FROM rockylinux:9
+FROM rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4
 
 LABEL org.opencontainers.image.title="internxt-drive-headless" \
       org.opencontainers.image.description="Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server" \
@@ -62,11 +62,21 @@ COPY --from=builder /build/target/release/internxt-drive-headless /usr/local/bin
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN chmod 755 /usr/local/bin/internxt-drive-headless /usr/local/bin/docker-entrypoint.sh \
+    && groupadd --system --gid 10001 internxt \
+    && useradd --system --uid 10001 --gid 10001 \
+        --home-dir /var/lib/internxt-drive-headless \
+        --create-home \
+        --shell /sbin/nologin \
+        internxt \
     && mkdir -p \
         /root/internxt \
         /root/.config/internxt-drive-headless \
         /root/.local/share/internxt-drive-headless \
-        /root/.cache/internxt-drive-headless
+        /root/.cache/internxt-drive-headless \
+        /var/lib/internxt-drive-headless/.config/internxt-drive-headless \
+        /var/lib/internxt-drive-headless/.local/share/internxt-drive-headless \
+        /var/lib/internxt-drive-headless/.cache/internxt-drive-headless \
+    && chown -R 10001:10001 /var/lib/internxt-drive-headless
 
 EXPOSE 8080
 

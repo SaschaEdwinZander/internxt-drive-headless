@@ -48,12 +48,17 @@ services:
     tty: false
     stop_signal: SIGTERM
     stop_grace_period: 15s
+    user: "${MCP_UID:-10001}:${MCP_GID:-10001}"
+    read_only: true
+    tmpfs:
+      - /tmp
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     environment:
-      CREDS_FILE: /root/.config/internxt-drive-headless/creds.json
+      HOME: /var/lib/internxt-drive-headless
+      CREDS_FILE: /var/lib/internxt-drive-headless/.config/internxt-drive-headless/creds.json
       MCP_TRANSPORT: ${MCP_TRANSPORT:-http}
       MCP_BIND: ${MCP_BIND:-0.0.0.0:8080}
       MCP_ENABLE_WRITING: ${MCP_ENABLE_WRITING:-false}
@@ -68,10 +73,13 @@ services:
     ports:
       - "${MCP_BIND_HOST:-127.0.0.1}:${MCP_PORT:-8080}:8080"
     volumes:
-      - ${INTERNXT_CREDS_FILE:-${HOME}/.config/internxt-drive-headless/creds.json}:/root/.config/internxt-drive-headless/creds.json:ro
-      - drive-data:/root/.local/share/internxt-drive-headless
+      - ${INTERNXT_CREDS_FILE:-${HOME}/.config/internxt-drive-headless/creds.json}:/var/lib/internxt-drive-headless/.config/internxt-drive-headless/creds.json:ro
+      - mcp-data:/var/lib/internxt-drive-headless/.local/share/internxt-drive-headless
+      - mcp-cache:/var/lib/internxt-drive-headless/.cache/internxt-drive-headless
     command: ["mcp"]
 
 volumes:
   drive-data:
   drive-cache:
+  mcp-data:
+  mcp-cache:
