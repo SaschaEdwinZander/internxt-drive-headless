@@ -22,6 +22,12 @@ cargo test --locked
 ./assemble.sh --test
 ```
 
+Optionally, install the included local pre-commit hooks (`.pre-commit-config.yaml`) to run formatting, Clippy, ShellCheck, and YAML/TOML checks automatically before each commit:
+
+```bash
+pre-commit install
+```
+
 ## Guidelines
 
 - **Small, focused, self-understood PRs:** Please keep pull requests small, focused, and limited to changes you have personally reviewed, tested, and fully understand. For larger changes or new features, please open an issue first to discuss the approach before investing time in an implementation.
