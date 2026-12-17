@@ -1,0 +1,22 @@
+[Unit]
+Description=Internxt Drive Headless MCP Server (HTTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=internxt
+Group=internxt
+Environment=HOME=/var/lib/internxt-drive-headless
+Environment=RUST_LOG=info
+Environment=MCP_TRANSPORT=http
+Environment=MCP_BIND=127.0.0.1:8080
+EnvironmentFile=-/etc/internxt-drive-headless/mcp.env
+ExecStart=/usr/bin/internxt-drive-headless $GLOBAL_ARGS mcp $MCP_ARGS
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -63,3 +63,62 @@ jobs:
         with:
           context: .
           push: false
+
+  packages:
+    name: Build & Smoke-Test .deb/.rpm Packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and extract release binary (rockylinux:9)
+        run: |
+          mkdir -p dist
+          docker build \
+            --target builder \
+            -t internxt-drive-headless:builder \
+            .
+          cid="$(docker create internxt-drive-headless:builder)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "${cid}:/build/target/release/internxt-drive-headless" dist/internxt-drive-headless
+          chmod 0755 dist/internxt-drive-headless
+          ./dist/internxt-drive-headless -V
+
+      - name: Build .deb and .rpm packages
+        run: ./packaging/build-packages.sh --binary dist/internxt-drive-headless --out dist
+
+      - name: Smoke-test .deb package (debian:bookworm-slim)
+        run: |
+          docker run --rm -v "${PWD}/dist:/dist:ro" debian:bookworm-slim bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y /dist/*.deb
+            /usr/bin/internxt-drive-headless -V
+            id internxt
+            test -d /var/lib/internxt-drive-headless
+            test -d /mnt/internxt
+            grep -Eq "^[[:space:]]*user_allow_other([[:space:]]|$)" /etc/fuse.conf
+            test -f /usr/lib/systemd/system/internxt-drive-headless-mount.service
+            test -f /usr/lib/systemd/system/internxt-drive-headless-mcp.service
+            test -f /etc/internxt-drive-headless/mount.env
+            test -f /etc/internxt-drive-headless/mcp.env
+            apt-get remove -y internxt-drive-headless
+            test ! -e /usr/bin/internxt-drive-headless
+          '
+
+      - name: Smoke-test .rpm package (rockylinux:9)
+        run: |
+          docker run --rm -v "${PWD}/dist:/dist:ro" rockylinux:9 bash -euo pipefail -c '
+            dnf install -y /dist/*.rpm
+            /usr/bin/internxt-drive-headless -V
+            id internxt
+            test -d /var/lib/internxt-drive-headless
+            test -d /mnt/internxt
+            grep -Eq "^[[:space:]]*user_allow_other([[:space:]]|$)" /etc/fuse.conf
+            test -f /usr/lib/systemd/system/internxt-drive-headless-mount.service
+            test -f /usr/lib/systemd/system/internxt-drive-headless-mcp.service
+            test -f /etc/internxt-drive-headless/mount.env
+            test -f /etc/internxt-drive-headless/mcp.env
+            dnf remove -y internxt-drive-headless
+            test ! -e /usr/bin/internxt-drive-headless
+          '

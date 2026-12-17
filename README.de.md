@@ -50,7 +50,32 @@ Headless Rust-Client für Internxt Drive – mit nativem Linux-FUSE-Mount, Hinte
 
 ## Installation & Build
 
-### Option 1: Vorgefertigte Linux-Binary (GitHub Releases)
+### Option 1: Native `.deb`- / `.rpm`-Pakete (GitHub Releases)
+
+Das `.deb`- oder `.rpm`-Paket (inkl. `.sha256`-Prüfsumme) von den [GitHub Releases](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases) herunterladen. Die enthaltene `x86_64`-Binary wird in `rockylinux:9` (`glibc 2.34`) gebaut (kompatibel zu Debian 12/13, Ubuntu 22.04+, Rocky/RHEL 9+, Fedora) und deklariert `fuse3` als feste Paketabhängigkeit.
+
+**Debian / Ubuntu (`.deb`):**
+```bash
+sha256sum -c internxt-drive-headless_*.deb.sha256
+sudo apt install ./internxt-drive-headless_*.deb
+internxt-drive-headless -V
+```
+
+**Rocky Linux / RHEL / Fedora (`.rpm`):**
+```bash
+sha256sum -c internxt-drive-headless-*.rpm.sha256
+sudo dnf install ./internxt-drive-headless-*.rpm
+internxt-drive-headless -V
+```
+
+Bei der Paketinstallation wird automatisch Folgendes eingerichtet:
+- Installation der Binary unter `/usr/bin/internxt-drive-headless`
+- Anlage des dedizierten System-Users `internxt` (Home `/var/lib/internxt-drive-headless`) sowie des Standard-Mountpoints `/mnt/internxt`
+- Installation der Systemd-Units (`/usr/lib/systemd/system/internxt-drive-headless-mount.service` und `internxt-drive-headless-mcp.service`, bis zur Konfiguration deaktiviert)
+- Anlage der Konfigurationsdateien `/etc/internxt-drive-headless/mount.env` und `/etc/internxt-drive-headless/mcp.env` (`0640`, `root:internxt`, bleiben bei Upgrades erhalten)
+- Sicherstellen von `user_allow_other` in `/etc/fuse.conf`
+
+### Option 2: Vorgefertigte Linux-Binary (GitHub Releases)
 
 `internxt-drive-headless-linux-x86_64` und `internxt-drive-headless-linux-x86_64.sha256` von den [GitHub Releases](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases) herunterladen:
 
@@ -60,13 +85,13 @@ install -m 0755 internxt-drive-headless-linux-x86_64 ~/.local/bin/internxt-drive
 internxt-drive-headless -V
 ```
 
-### Option 2: Container-Image (GHCR)
+### Option 3: Container-Image (GHCR)
 
 ```bash
 docker pull ghcr.io/saschaedwinzander/internxt-drive-headless:latest
 ```
 
-### Option 3: Aus dem Quellcode bauen
+### Option 4: Aus dem Quellcode bauen & Pakete lokal erzeugen
 
 Das mitgelieferte Skript [`assemble.sh`](./assemble.sh) baut eine optimierte Release-Binary unter `./dist/internxt-drive-headless` inkl. SHA256-Prüfsumme:
 
@@ -95,6 +120,12 @@ Alternativ direkt über Cargo:
 
 ```bash
 cargo build --release --locked
+```
+
+Zum lokalen Erzeugen von `.deb`- und `.rpm`-Paketen (nutzt den `rockylinux:9`-Builder-Stage und `nfpm` lokal oder per `podman`/`docker`):
+
+```bash
+./packaging/build-packages.sh --build-in-container
 ```
 
 ---
@@ -434,46 +465,79 @@ fuse_debug_io = false
 
 ## Systemd-Service (Dauerbetrieb im Hintergrund)
 
-Für den Dauerbetrieb über `systemd` liegen unter [`systemd/`](./systemd) fertige Unit-Dateien bereit:
+Für den Dauerbetrieb über `systemd` (sowohl für den FUSE-Mount als auch für den HTTP-MCP-Server) liegen unter [`systemd/`](./systemd) fertige Unit-Dateien für manuelle Installationen bereit; bei Installation per `.deb`/`.rpm` werden feste System-Units automatisch eingerichtet:
 
-- [`systemd/internxt-drive-headless-mount.service`](./systemd/internxt-drive-headless-mount.service) – User-Service (`systemctl --user`, empfohlen)
-- [`systemd/internxt-drive-headless-mount@.service`](./systemd/internxt-drive-headless-mount@.service) – Systemweite Template-Unit (`systemctl enable --now internxt-drive-headless-mount@<user>.service`)
-- [`systemd/mount.env.example`](./systemd/mount.env.example) – Optionale Umgebungskonfiguration (`MOUNTPOINT`, `GLOBAL_ARGS`, `MOUNT_ARGS`, `RUST_LOG`)
+- [`systemd/internxt-drive-headless-mount.service`](./systemd/internxt-drive-headless-mount.service) – Mount-User-Service (`systemctl --user`, empfohlen bei manueller Installation)
+- [`systemd/internxt-drive-headless-mount@.service`](./systemd/internxt-drive-headless-mount@.service) – Mount-System-Template-Unit (`systemctl enable --now internxt-drive-headless-mount@<user>.service`)
+- [`systemd/mount.env.example`](./systemd/mount.env.example) – Optionale Mount-Umgebungskonfiguration (`MOUNTPOINT`, `GLOBAL_ARGS`, `MOUNT_ARGS`, `RUST_LOG`)
+- [`systemd/internxt-drive-headless-mcp.service`](./systemd/internxt-drive-headless-mcp.service) – HTTP-MCP-Server-User-Service (`systemctl --user`)
+- [`systemd/internxt-drive-headless-mcp@.service`](./systemd/internxt-drive-headless-mcp@.service) – HTTP-MCP-Server-System-Template-Unit (`systemctl enable --now internxt-drive-headless-mcp@<user>.service`)
+- [`systemd/mcp.env.example`](./systemd/mcp.env.example) – MCP-Umgebungskonfiguration (`MCP_AUTH_TOKEN`, `MCP_BIND`, `MCP_ALLOWED_HOSTS`, `MCP_ENABLE_WRITING`, `MCP_ALLOW_DESTRUCTIVE`, `MCP_MAX_READ_BYTES`, `MCP_NO_SYNC`, `WORKSPACE`, `GLOBAL_ARGS`, `MCP_ARGS`, `RUST_LOG`)
 
 > **Hinweis zu `--daemon` vs. `systemd`:** Die Units nutzen bewusst `Type=simple` **ohne** `--daemon`, weil `systemd` den Vordergrundprozess direkt verwaltet, bei Fehlern neu startet (`Restart=on-failure`) und die Logs automatisch im Journal (`journalctl`) ablegt.
 
-### User-Service einrichten (empfohlen)
+### Paketierte System-Services (`.deb` / `.rpm` mit `User=internxt`)
+
+Bei der Installation über `.deb` oder `.rpm` werden zwei feste System-Units unter `/usr/lib/systemd/system/` installiert, die unter dem dedizierten System-User `internxt` (`HOME=/var/lib/internxt-drive-headless`) laufen:
+- `internxt-drive-headless-mount.service` (Konfiguration über `/etc/internxt-drive-headless/mount.env`, Standard-Mountpoint `/mnt/internxt`)
+- `internxt-drive-headless-mcp.service` (Konfiguration über `/etc/internxt-drive-headless/mcp.env`, Standard-Bind `127.0.0.1:8080`)
+
+```bash
+# 1. Zugangsdaten für den User internxt anlegen (oder creds.json unter /etc/internxt-drive-headless/ mit 0640 root:internxt ablegen)
+sudo -u internxt HOME=/var/lib/internxt-drive-headless internxt-drive-headless login
+
+# 2. mount.env und/oder mcp.env anpassen (für MCP unbedingt MCP_AUTH_TOKEN setzen)
+sudo "$EDITOR" /etc/internxt-drive-headless/mount.env
+sudo "$EDITOR" /etc/internxt-drive-headless/mcp.env
+
+# 3. Gewünschte(n) Dienst(e) aktivieren und starten
+sudo systemctl enable --now internxt-drive-headless-mount.service
+sudo systemctl enable --now internxt-drive-headless-mcp.service
+
+# Status und Logs prüfen
+sudo systemctl status internxt-drive-headless-mount.service internxt-drive-headless-mcp.service
+sudo journalctl -u internxt-drive-headless-mount.service -u internxt-drive-headless-mcp.service -f
+```
+
+### User-Services einrichten (manuelle / Source-Installation)
 
 ```bash
 # 1. Binary nach ~/.local/bin installieren
 ./assemble.sh --install
 
-# 2. Unit-Datei und optional mount.env installieren
+# 2. Unit-Dateien und Umgebungskonfigurationen installieren
 mkdir -p ~/.config/systemd/user ~/.config/internxt-drive-headless ~/Internxt
-cp systemd/internxt-drive-headless-mount.service ~/.config/systemd/user/
+cp systemd/internxt-drive-headless-mount.service systemd/internxt-drive-headless-mcp.service ~/.config/systemd/user/
 cp systemd/mount.env.example ~/.config/internxt-drive-headless/mount.env
+cp systemd/mcp.env.example ~/.config/internxt-drive-headless/mcp.env
+chmod 0600 ~/.config/internxt-drive-headless/mcp.env
+# Bei Nutzung des MCP-Service MCP_AUTH_TOKEN in ~/.config/internxt-drive-headless/mcp.env setzen
 
-# 3. Dienst aktivieren und starten
+# 3. Dienste aktivieren und starten
 systemctl --user daemon-reload
 systemctl --user enable --now internxt-drive-headless-mount.service
+systemctl --user enable --now internxt-drive-headless-mcp.service
 
-# Optional für Headless-Server: Mount auch ohne aktive Benutzer-Anmeldung laufen lassen
+# Optional für Headless-Server: Dienste auch ohne aktive Benutzer-Anmeldung laufen lassen
 sudo loginctl enable-linger "$USER"
 
 # Status und Logs prüfen
-systemctl --user status internxt-drive-headless-mount.service
-journalctl --user -u internxt-drive-headless-mount.service -f
+systemctl --user status internxt-drive-headless-mount.service internxt-drive-headless-mcp.service
+journalctl --user -u internxt-drive-headless-mount.service -u internxt-drive-headless-mcp.service -f
 ```
 
-### Systemweiter Service (Alternative ohne Linger)
+### Systemweite Template-Services (manuelle Installation ohne Linger)
 
 ```bash
 sudo install -m 0755 ./dist/internxt-drive-headless /usr/local/bin/internxt-drive-headless
-sudo cp systemd/internxt-drive-headless-mount@.service /etc/systemd/system/
+sudo cp systemd/internxt-drive-headless-mount@.service systemd/internxt-drive-headless-mcp@.service /etc/systemd/system/
 sudo mkdir -p /etc/internxt-drive-headless
 sudo cp systemd/mount.env.example "/etc/internxt-drive-headless/${USER}.env"
+sudo cp systemd/mcp.env.example "/etc/internxt-drive-headless/mcp-${USER}.env"
+sudo chmod 0600 "/etc/internxt-drive-headless/mcp-${USER}.env"
 sudo systemctl daemon-reload
 sudo systemctl enable --now "internxt-drive-headless-mount@${USER}.service"
+sudo systemctl enable --now "internxt-drive-headless-mcp@${USER}.service"
 ```
 
 ---

@@ -1,0 +1,56 @@
+name: "internxt-drive-headless"
+arch: "amd64"
+platform: "linux"
+version: "${PACKAGE_VERSION}"
+section: "utils"
+priority: "optional"
+maintainer: "Sascha Edwin Zander"
+description: "Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server"
+homepage: "https://github.com/SaschaEdwinZander/internxt-drive-headless"
+license: "AGPL-3.0-or-later"
+
+depends:
+  - fuse3
+
+contents:
+  - src: "${BINARY_PATH}"
+    dst: "/usr/bin/internxt-drive-headless"
+    file_info:
+      mode: 0755
+
+  - src: "packaging/systemd/internxt-drive-headless-mount.service"
+    dst: "/usr/lib/systemd/system/internxt-drive-headless-mount.service"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/systemd/internxt-drive-headless-mcp.service"
+    dst: "/usr/lib/systemd/system/internxt-drive-headless-mcp.service"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/config/mount.env"
+    dst: "/etc/internxt-drive-headless/mount.env"
+    type: "config|noreplace"
+    file_info:
+      mode: 0640
+
+  - src: "packaging/config/mcp.env"
+    dst: "/etc/internxt-drive-headless/mcp.env"
+    type: "config|noreplace"
+    file_info:
+      mode: 0640
+
+  - src: "README.md"
+    dst: "/usr/share/doc/internxt-drive-headless/README.md"
+    file_info:
+      mode: 0644
+
+  - src: "LICENSE"
+    dst: "/usr/share/licenses/internxt-drive-headless/LICENSE"
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: "packaging/scripts/postinstall.sh"
+  preremove: "packaging/scripts/preremove.sh"
+  postremove: "packaging/scripts/postremove.sh"

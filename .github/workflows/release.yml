@@ -15,7 +15,7 @@ env:
 
 jobs:
   build-binary:
-    name: Build Linux x86_64 Binary
+    name: Build Linux x86_64 Binary & Packages
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,22 +32,47 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: Build and verify release binary
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build and extract release binary (rockylinux:9 / glibc 2.34)
         env:
           INTERNXT_DRIVE_HEADLESS_VERSION: ${{ github.ref_name }}
         run: |
-          ./assemble.sh --test
+          mkdir -p dist
+          docker build \
+            --target builder \
+            --build-arg "INTERNXT_DRIVE_HEADLESS_VERSION=${INTERNXT_DRIVE_HEADLESS_VERSION}" \
+            -t internxt-drive-headless:builder \
+            .
+          cid="$(docker create internxt-drive-headless:builder)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          docker cp "${cid}:/build/target/release/internxt-drive-headless" dist/internxt-drive-headless
+          chmod 0755 dist/internxt-drive-headless
           ./dist/internxt-drive-headless -V
           cp dist/internxt-drive-headless dist/internxt-drive-headless-linux-x86_64
           (cd dist && sha256sum internxt-drive-headless-linux-x86_64 > internxt-drive-headless-linux-x86_64.sha256)
 
-      - name: Upload binary artifacts
+      - name: Build .deb and .rpm packages
+        env:
+          INTERNXT_DRIVE_HEADLESS_VERSION: ${{ github.ref_name }}
+        run: |
+          ./packaging/build-packages.sh \
+            --binary dist/internxt-drive-headless \
+            --version "${INTERNXT_DRIVE_HEADLESS_VERSION#v}" \
+            --out dist
+
+      - name: Upload binary and package artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64-binary
           path: |
             dist/internxt-drive-headless-linux-x86_64
             dist/internxt-drive-headless-linux-x86_64.sha256
+            dist/*.deb
+            dist/*.deb.sha256
+            dist/*.rpm
+            dist/*.rpm.sha256
 
   publish-container:
     name: Build & Push Container Image (GHCR)
@@ -101,7 +126,21 @@ jobs:
           files: |
             release-assets/internxt-drive-headless-linux-x86_64
             release-assets/internxt-drive-headless-linux-x86_64.sha256
+            release-assets/*.deb
+            release-assets/*.deb.sha256
+            release-assets/*.rpm
+            release-assets/*.rpm.sha256
           body: |
+            ### Debian / Ubuntu (`.deb`)
+            ```bash
+            sudo apt install ./internxt-drive-headless_*.deb
+            ```
+
+            ### Rocky Linux / RHEL / Fedora (`.rpm`)
+            ```bash
+            sudo dnf install ./internxt-drive-headless-*.rpm
+            ```
+
             ### Container Image
             ```bash
             docker pull ghcr.io/${{ github.repository }}:${{ github.ref_name }}
