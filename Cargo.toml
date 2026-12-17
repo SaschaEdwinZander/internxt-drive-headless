@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+publish.workspace = true
 readme = "README.md"
 description = "Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server"
 keywords = ["internxt", "fuse", "cli", "mcp", "cloud-storage"]
@@ -29,6 +30,7 @@ edition = "2024"
 rust-version = "1.94"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/SaschaEdwinZander/internxt-drive-headless"
+publish = false
 
 [dependencies]
 drive-api = { path = "crates/drive-api" }
