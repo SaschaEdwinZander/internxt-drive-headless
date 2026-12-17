@@ -113,6 +113,18 @@ jobs:
     needs: [build-binary, publish-container]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate release notes with git-cliff
+        id: git-cliff
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+
       - name: Download binary artifacts
         uses: actions/download-artifact@v4
         with:
@@ -122,7 +134,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          generate_release_notes: false
           files: |
             release-assets/internxt-drive-headless-linux-x86_64
             release-assets/internxt-drive-headless-linux-x86_64.sha256
@@ -131,6 +143,10 @@ jobs:
             release-assets/*.rpm
             release-assets/*.rpm.sha256
           body: |
+            ${{ steps.git-cliff.outputs.content }}
+
+            ---
+
             ### Debian / Ubuntu (`.deb`)
             ```bash
             sudo apt install ./internxt-drive-headless_*.deb
