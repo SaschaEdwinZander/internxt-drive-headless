@@ -9,7 +9,7 @@ description = "SQLite MetadataRepository implementation for internxt-drive-headl
 [dependencies]
 drive-api = { path = "../drive-api" }
 async-trait = "0.1"
-sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "migrate"] }
 chrono = { version = "0.4", features = ["serde"] }
 
 [dev-dependencies]
