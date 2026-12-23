@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "label": "Repo CVEs (fixable)",
+  "message": "0 critical · 1 high",
+  "color": "orange"
+}

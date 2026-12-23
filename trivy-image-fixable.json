@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "label": "Container CVEs (fixable)",
+  "message": "0 critical · 50 high",
+  "color": "orange"
+}
