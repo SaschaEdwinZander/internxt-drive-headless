@@ -32,7 +32,7 @@ pre-commit install
 
 - **Small, focused, self-understood PRs:** Please keep pull requests small, focused, and limited to changes you have personally reviewed, tested, and fully understand. For larger changes or new features, please open an issue first to discuss the approach before investing time in an implementation.
 - Include unit tests (and wiremock integration tests where applicable) for behavioral changes.
-- Keep documentation in [README.md](./README.md) (English) and [README.de.md](./README.de.md) (German) in sync when adding or changing user-facing features.
+- Keep documentation in [README.md](./README.md) up to date when adding or changing user-facing features.
 - Never commit real credentials, tokens, or personal data.
 
 ## License

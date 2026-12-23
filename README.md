@@ -1,7 +1,5 @@
 # internxt-drive-headless
 
-*Read this in other languages: **English** | [Deutsch](./README.de.md)*
-
 [![CI](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/ci.yml/badge.svg)](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SaschaEdwinZander/internxt-drive-headless)](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
