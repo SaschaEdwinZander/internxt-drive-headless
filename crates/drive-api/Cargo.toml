@@ -32,7 +32,7 @@ md-5 = "0.11"
 hmac = "0.13"
 pbkdf2 = { version = "0.13", features = ["hmac"] }
 ripemd = "0.2"
-bip39 = "2"
+bip39 = "3"
 rand = "0.8"
 
 [dev-dependencies]
