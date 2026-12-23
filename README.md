@@ -56,9 +56,9 @@ Headless Rust client for Internxt Drive — featuring a native Linux FUSE mount,
 
 ## Installation & Build
 
-### Option 1: Native `.deb` / `.rpm` Packages (GitHub Releases)
+### Option 1: Native `.deb` / `.rpm` / Arch Packages (GitHub Releases)
 
-Download the `.deb` or `.rpm` package (and its `.sha256` checksum) from the [GitHub Releases](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases) page. The packaged `x86_64` binary is built on `rockylinux:9` (`glibc 2.34`) for broad distribution compatibility (Debian 12/13, Ubuntu 22.04+, Rocky/RHEL 9+, Fedora) and declares `fuse3` as a package dependency.
+Download the `.deb`, `.rpm`, or `.pkg.tar.zst` package (and its `.sha256` checksum) from the [GitHub Releases](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases) page. The packaged `x86_64` binary is built on `rockylinux:9` (`glibc 2.34`) for broad distribution compatibility (Debian 12/13, Ubuntu 22.04+, Rocky/RHEL 9+, Fedora, Arch/Manjaro/EndeavourOS) and declares `fuse3` as a package dependency.
 
 **Debian / Ubuntu (`.deb`):**
 ```bash
@@ -71,6 +71,13 @@ internxt-drive-headless -V
 ```bash
 sha256sum -c internxt-drive-headless-*.rpm.sha256
 sudo dnf install ./internxt-drive-headless-*.rpm
+internxt-drive-headless -V
+```
+
+**Arch Linux / Manjaro / EndeavourOS (`.pkg.tar.zst`):**
+```bash
+sha256sum -c internxt-drive-headless-*.pkg.tar.zst.sha256
+sudo pacman -U ./internxt-drive-headless-*.pkg.tar.zst
 internxt-drive-headless -V
 ```
 
@@ -165,14 +172,14 @@ Alternatively, build directly with Cargo:
 cargo build --release --locked
 ```
 
-To build `.deb`, `.rpm`, and `.AppImage` packages locally (using the `rockylinux:9` builder stage and `nfpm` / `appimagetool` via local binaries or `podman`/`docker`):
+To build `.deb`, `.rpm`, Arch Linux (`.pkg.tar.zst`), and `.AppImage` packages locally (using the `rockylinux:9` builder stage and `nfpm` / `appimagetool` via local binaries or `podman`/`docker`):
 
 ```bash
-# Build binary in container + all package formats (.deb, .rpm, .AppImage + .zsync)
+# Build binary in container + all package formats (.deb, .rpm, .pkg.tar.zst, .AppImage + .zsync)
 ./packaging/build-packages.sh --build-in-container
 
-# Or build only the AppImage from an existing binary
-./packaging/build-packages.sh --formats appimage
+# Or build only specific formats from an existing binary
+./packaging/build-packages.sh --formats archlinux,appimage
 ```
 
 ---

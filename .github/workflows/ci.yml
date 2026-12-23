@@ -121,7 +121,7 @@ jobs:
           push: false
 
   packages:
-    name: Build & Smoke-Test .deb/.rpm/AppImage Packages
+    name: Build & Smoke-Test .deb/.rpm/Arch/AppImage Packages
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -140,7 +140,7 @@ jobs:
           chmod 0755 dist/internxt-drive-headless
           ./dist/internxt-drive-headless -V
 
-      - name: Build .deb, .rpm, and AppImage packages
+      - name: Build .deb, .rpm, Arch, and AppImage packages
         run: ./packaging/build-packages.sh --binary dist/internxt-drive-headless --out dist
 
       - name: Smoke-test .deb package (debian:bookworm-slim)
@@ -176,6 +176,24 @@ jobs:
             test -f /etc/internxt-drive-headless/mount.env
             test -f /etc/internxt-drive-headless/mcp.env
             dnf remove -y internxt-drive-headless
+            test ! -e /usr/bin/internxt-drive-headless
+          '
+
+      - name: Smoke-test Arch Linux package (archlinux:latest)
+        run: |
+          docker run --rm -v "${PWD}/dist:/dist:ro" archlinux:latest bash -euo pipefail -c '
+            pacman -Sy --noconfirm
+            pacman -U --noconfirm /dist/*.pkg.tar.zst
+            /usr/bin/internxt-drive-headless -V
+            id internxt
+            test -d /var/lib/internxt-drive-headless
+            test -d /mnt/internxt
+            grep -Eq "^[[:space:]]*user_allow_other([[:space:]]|$)" /etc/fuse.conf
+            test -f /usr/lib/systemd/system/internxt-drive-headless-mount.service
+            test -f /usr/lib/systemd/system/internxt-drive-headless-mcp.service
+            test -f /etc/internxt-drive-headless/mount.env
+            test -f /etc/internxt-drive-headless/mcp.env
+            pacman -R --noconfirm internxt-drive-headless
             test ! -e /usr/bin/internxt-drive-headless
           '
 

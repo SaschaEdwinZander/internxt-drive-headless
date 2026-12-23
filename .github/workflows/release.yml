@@ -53,7 +53,7 @@ jobs:
           cp dist/internxt-drive-headless dist/internxt-drive-headless-linux-x86_64
           (cd dist && sha256sum internxt-drive-headless-linux-x86_64 > internxt-drive-headless-linux-x86_64.sha256)
 
-      - name: Build .deb, .rpm, and AppImage packages
+      - name: Build .deb, .rpm, Arch, and AppImage packages
         env:
           INTERNXT_DRIVE_HEADLESS_VERSION: ${{ github.ref_name }}
         run: |
@@ -73,6 +73,8 @@ jobs:
             dist/*.deb.sha256
             dist/*.rpm
             dist/*.rpm.sha256
+            dist/*.pkg.tar.zst
+            dist/*.pkg.tar.zst.sha256
             dist/*.AppImage
             dist/*.AppImage.sha256
             dist/*.AppImage.zsync
@@ -145,6 +147,8 @@ jobs:
             release-assets/*.deb.sha256
             release-assets/*.rpm
             release-assets/*.rpm.sha256
+            release-assets/*.pkg.tar.zst
+            release-assets/*.pkg.tar.zst.sha256
             release-assets/*.AppImage
             release-assets/*.AppImage.sha256
             release-assets/*.AppImage.zsync
@@ -161,6 +165,11 @@ jobs:
             ### Rocky Linux / RHEL / Fedora (`.rpm`)
             ```bash
             sudo dnf install ./internxt-drive-headless-*.rpm
+            ```
+
+            ### Arch Linux / Manjaro / EndeavourOS (`.pkg.tar.zst`)
+            ```bash
+            sudo pacman -U ./internxt-drive-headless-*.pkg.tar.zst
             ```
 
             ### AppImage (Distro-neutral, `x86_64`)

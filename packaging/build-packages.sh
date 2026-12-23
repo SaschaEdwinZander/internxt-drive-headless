@@ -12,19 +12,20 @@ OUT_DIR="${OUT_DIR:-$REPO_ROOT/dist}"
 BINARY_PATH=""
 BUILD_IN_CONTAINER=0
 VERSION=""
-FORMATS="deb,rpm,appimage"
+FORMATS="deb,rpm,archlinux,appimage"
 
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS]
 
-Builds .deb, .rpm, and .AppImage packages (plus .sha256 checksums and .zsync) for '$BIN_NAME'.
+Builds .deb, .rpm, Arch Linux (.pkg.tar.zst), and .AppImage packages (plus .sha256 checksums and .zsync) for '$BIN_NAME'.
 
 Options:
   --binary <PATH>        Path to prebuilt x86_64 binary (default: <OUT_DIR>/$BIN_NAME)
   --build-in-container   Build the binary using Dockerfile (--target builder, rockylinux:9)
                          and extract it to <OUT_DIR>/$BIN_NAME before packaging
-  --formats <LIST>       Comma-separated list of formats: deb,rpm,appimage (default: deb,rpm,appimage)
+  --formats <LIST>       Comma-separated list of formats: deb,rpm,archlinux,appimage
+                         (default: deb,rpm,archlinux,appimage; 'arch' is accepted as alias)
   --version <VER>        Package version (fallback: INTERNXT_DRIVE_HEADLESS_VERSION -> git tag -> Cargo.toml)
   --out <DIR>            Output directory (default: ./dist)
   -h, --help             Show this help message
@@ -83,6 +84,7 @@ done
 
 BUILD_DEB=0
 BUILD_RPM=0
+BUILD_ARCHLINUX=0
 BUILD_APPIMAGE=0
 
 IFS=',' read -r -a FORMAT_LIST <<< "$FORMATS"
@@ -94,19 +96,22 @@ for fmt in "${FORMAT_LIST[@]}"; do
         rpm)
             BUILD_RPM=1
             ;;
+        arch|archlinux)
+            BUILD_ARCHLINUX=1
+            ;;
         appimage)
             BUILD_APPIMAGE=1
             ;;
         "")
             ;;
         *)
-            echo "Error: Unknown format '$fmt'. Supported formats: deb, rpm, appimage." >&2
+            echo "Error: Unknown format '$fmt'. Supported formats: deb, rpm, archlinux, appimage." >&2
             exit 1
             ;;
     esac
 done
 
-if [[ "$BUILD_DEB" -eq 0 && "$BUILD_RPM" -eq 0 && "$BUILD_APPIMAGE" -eq 0 ]]; then
+if [[ "$BUILD_DEB" -eq 0 && "$BUILD_RPM" -eq 0 && "$BUILD_ARCHLINUX" -eq 0 && "$BUILD_APPIMAGE" -eq 0 ]]; then
     echo "Error: No package formats selected." >&2
     exit 1
 fi
@@ -387,12 +392,15 @@ fi
 if [[ "$BUILD_RPM" -eq 1 ]]; then
     run_nfpm rpm
 fi
+if [[ "$BUILD_ARCHLINUX" -eq 1 ]]; then
+    run_nfpm archlinux
+fi
 if [[ "$BUILD_APPIMAGE" -eq 1 ]]; then
     run_appimage
 fi
 
 shopt -s nullglob
-BUILT_PKGS=("$TMP_STAGE"/*.deb "$TMP_STAGE"/*.rpm "$TMP_STAGE"/*.AppImage)
+BUILT_PKGS=("$TMP_STAGE"/*.deb "$TMP_STAGE"/*.rpm "$TMP_STAGE"/*.pkg.tar.zst "$TMP_STAGE"/*.AppImage)
 if [[ ${#BUILT_PKGS[@]} -eq 0 ]]; then
     echo "Error: No packages were generated." >&2
     exit 1
