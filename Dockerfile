@@ -1,4 +1,4 @@
-FROM rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4 AS builder
+FROM docker.io/library/rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4 AS builder
 
 RUN dnf -y install --setopt=install_weak_deps=False --allowerasing \
         gcc \
@@ -29,18 +29,20 @@ RUN if [ -n "$INTERNXT_DRIVE_HEADLESS_VERSION" ]; then export INTERNXT_DRIVE_HEA
     && strip /build/target/release/internxt-drive-headless
 
 
-FROM rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4
+FROM docker.io/library/rockylinux:9-minimal@sha256:a406c7ac6e6e07e390e3168ba5ec5a76de7c35e9c8ba23331a78ed684f6c6097
 
 LABEL org.opencontainers.image.title="internxt-drive-headless" \
       org.opencontainers.image.description="Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server" \
       org.opencontainers.image.source="https://github.com/SaschaEdwinZander/internxt-drive-headless" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 
-RUN dnf -y install --setopt=install_weak_deps=False \
+RUN microdnf -y upgrade --setopt=install_weak_deps=0 \
+    && microdnf -y install --setopt=install_weak_deps=0 \
         fuse3 \
         ca-certificates \
-    && dnf clean all \
-    && rm -rf /var/cache/dnf \
+        shadow-utils \
+    && microdnf clean all \
+    && rm -rf /var/cache/dnf /var/cache/yum \
     && mkdir -p /etc \
     && (grep -qxF 'user_allow_other' /etc/fuse.conf 2>/dev/null || echo 'user_allow_other' >> /etc/fuse.conf)
 
