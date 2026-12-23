@@ -359,6 +359,9 @@ run_appimage() {
             -w /work
             -v "$TMP_STAGE:/work"
             -e ARCH=x86_64
+            -e "APPIMAGE_ID=$APPIMAGE_ID"
+            -e "APPIMAGE_UPDATE_INFO=$update_info"
+            -e "APPIMAGE_NAME=$appimage_name"
         )
         if [[ "$ENGINE" == "podman" ]]; then
             engine_args+=(--security-opt label=disable)
@@ -366,21 +369,22 @@ run_appimage() {
             engine_args+=(--user "$(id -u):$(id -g)")
         fi
 
+        # shellcheck disable=SC2016
         "$ENGINE" "${engine_args[@]}" \
             "$APPIMAGE_BUILDER_IMAGE" \
             bash -euo pipefail -c '
                 rsvg-convert -w 256 -h 256 \
-                    "/work/AppDir/usr/share/icons/hicolor/scalable/apps/'"${APPIMAGE_ID}"'.svg" \
-                    -o "/work/AppDir/usr/share/icons/hicolor/256x256/apps/'"${APPIMAGE_ID}"'.png"
-                ln -sfn "usr/share/icons/hicolor/256x256/apps/'"${APPIMAGE_ID}"'.png" "/work/AppDir/'"${APPIMAGE_ID}"'.png"
-                ln -sfn "usr/share/icons/hicolor/256x256/apps/'"${APPIMAGE_ID}"'.png" "/work/AppDir/.DirIcon"
-                desktop-file-validate "/work/AppDir/usr/share/applications/'"${APPIMAGE_ID}"'.desktop"
-                appstreamcli validate --no-net "/work/AppDir/usr/share/metainfo/'"${APPIMAGE_ID}"'.appdata.xml"
+                    "/work/AppDir/usr/share/icons/hicolor/scalable/apps/${APPIMAGE_ID}.svg" \
+                    -o "/work/AppDir/usr/share/icons/hicolor/256x256/apps/${APPIMAGE_ID}.png"
+                ln -sfn "usr/share/icons/hicolor/256x256/apps/${APPIMAGE_ID}.png" "/work/AppDir/${APPIMAGE_ID}.png"
+                ln -sfn "usr/share/icons/hicolor/256x256/apps/${APPIMAGE_ID}.png" "/work/AppDir/.DirIcon"
+                desktop-file-validate "/work/AppDir/usr/share/applications/${APPIMAGE_ID}.desktop"
+                appstreamcli validate --no-net "/work/AppDir/usr/share/metainfo/${APPIMAGE_ID}.appdata.xml"
                 appimagetool \
                     --runtime-file "$APPIMAGE_RUNTIME_FILE" \
-                    --updateinformation "'"${update_info}"'" \
+                    --updateinformation "$APPIMAGE_UPDATE_INFO" \
                     /work/AppDir \
-                    "/work/'"${appimage_name}"'"
+                    "/work/${APPIMAGE_NAME}"
             '
     fi
 }
