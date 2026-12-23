@@ -6,6 +6,12 @@
 [![Release](https://img.shields.io/github/v/release/SaschaEdwinZander/internxt-drive-headless)](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 
+[![Repo CVEs](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/SaschaEdwinZander/internxt-drive-headless/badges/trivy-fs-all.json)](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/security.yml)
+[![Container CVEs](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/SaschaEdwinZander/internxt-drive-headless/badges/trivy-image-all.json)](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/security.yml)
+<br>
+[![Repo CVEs (fixable)](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/SaschaEdwinZander/internxt-drive-headless/badges/trivy-fs-fixable.json)](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/security.yml)
+[![Container CVEs (fixable)](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/SaschaEdwinZander/internxt-drive-headless/badges/trivy-image-fixable.json)](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/security.yml)
+
 Headless Rust-Client für Internxt Drive – mit nativem Linux-FUSE-Mount, Hintergrund-Daemon-Modus, vollständiger CLI für Drive, Workspaces, Backups und Papierkorb sowie integriertem MCP-Server (Model Context Protocol).
 
 > **Hinweis (Disclaimer):** `internxt-drive-headless` ist ein unabhängiges, inoffizielles Open-Source-Projekt und steht in keiner Verbindung zu Internxt und wird von Internxt weder unterstützt noch offiziell bereitgestellt. „Internxt“ und „Internxt Drive“ sind Marken ihrer jeweiligen Eigentümer.

@@ -1,0 +1,202 @@
+name: Security Scan
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    name: RustSec Audit (cargo-audit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Run cargo-audit
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2
+        continue-on-error: true
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  trivy:
+    name: Trivy CVE Scan (Repo & Container)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Scan repository filesystem (JSON)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: json
+          output: trivy-fs.json
+          exit-code: "0"
+
+      - name: Scan repository filesystem (SARIF)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: "0"
+
+      - name: Build container image for scan
+        run: docker build -t internxt-drive-headless:trivy-scan .
+
+      - name: Scan container image (JSON)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: internxt-drive-headless:trivy-scan
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: json
+          output: trivy-image.json
+          exit-code: "0"
+
+      - name: Scan container image (SARIF)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: internxt-drive-headless:trivy-scan
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: "0"
+
+      - name: Upload repository SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        continue-on-error: true
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Upload container SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        continue-on-error: true
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      - name: Generate Shields.io badge JSONs & job summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p badges-out
+
+          count_cves() {
+            local file="$1"
+            local mode="$2"
+            local sev="$3"
+            jq -r --arg mode "$mode" --arg sev "$sev" '
+              [
+                (.Results // [])[]
+                | (.Vulnerabilities // [])[]
+                | select(.Severity == $sev)
+                | select($mode == "all" or ((.FixedVersion // "") != ""))
+                | .VulnerabilityID
+              ] | unique | length
+            ' "$file"
+          }
+
+          write_badge() {
+            local out="$1"
+            local label="$2"
+            local crit="$3"
+            local high="$4"
+            local color="brightgreen"
+            if [[ "$crit" -gt 0 ]]; then
+              color="red"
+            elif [[ "$high" -gt 0 ]]; then
+              color="orange"
+            fi
+            jq -n \
+              --arg label "$label" \
+              --arg message "${crit} critical · ${high} high" \
+              --arg color "$color" \
+              '{schemaVersion: 1, label: $label, message: $message, color: $color}' \
+              > "$out"
+          }
+
+          fs_all_crit="$(count_cves trivy-fs.json all CRITICAL)"
+          fs_all_high="$(count_cves trivy-fs.json all HIGH)"
+          fs_fix_crit="$(count_cves trivy-fs.json fixable CRITICAL)"
+          fs_fix_high="$(count_cves trivy-fs.json fixable HIGH)"
+
+          img_all_crit="$(count_cves trivy-image.json all CRITICAL)"
+          img_all_high="$(count_cves trivy-image.json all HIGH)"
+          img_fix_crit="$(count_cves trivy-image.json fixable CRITICAL)"
+          img_fix_high="$(count_cves trivy-image.json fixable HIGH)"
+
+          write_badge badges-out/trivy-fs-all.json "Repo CVEs" "$fs_all_crit" "$fs_all_high"
+          write_badge badges-out/trivy-fs-fixable.json "Repo CVEs (fixable)" "$fs_fix_crit" "$fs_fix_high"
+          write_badge badges-out/trivy-image-all.json "Container CVEs" "$img_all_crit" "$img_all_high"
+          write_badge badges-out/trivy-image-fixable.json "Container CVEs (fixable)" "$img_fix_crit" "$img_fix_high"
+
+          {
+            echo "## Trivy CVE Summary"
+            echo ""
+            echo "| Target | Scope | Critical | High |"
+            echo "|---|---|---:|---:|"
+            echo "| Repository (\`Cargo.lock\`) | All | ${fs_all_crit} | ${fs_all_high} |"
+            echo "| Repository (\`Cargo.lock\`) | Fixable | ${fs_fix_crit} | ${fs_fix_high} |"
+            echo "| Container (\`rockylinux:9\`) | All | ${img_all_crit} | ${img_all_high} |"
+            echo "| Container (\`rockylinux:9\`) | Fixable | ${img_fix_crit} | ${img_fix_high} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish badges to orphan 'badges' branch
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        run: |
+          set -euo pipefail
+          BADGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$BADGE_DIR"' EXIT
+
+          git init "$BADGE_DIR"
+          git -C "$BADGE_DIR" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$BADGE_DIR" ls-remote --exit-code --heads origin badges >/dev/null 2>&1; then
+            git -C "$BADGE_DIR" fetch --depth=1 origin badges
+            git -C "$BADGE_DIR" checkout -b badges FETCH_HEAD
+          else
+            git -C "$BADGE_DIR" checkout --orphan badges
+          fi
+
+          cp -f badges-out/*.json "$BADGE_DIR/"
+          git -C "$BADGE_DIR" add trivy-fs-all.json trivy-fs-fixable.json trivy-image-all.json trivy-image-fixable.json
+
+          if git -C "$BADGE_DIR" diff --cached --quiet; then
+            echo "Badge counts unchanged; skipping push."
+            exit 0
+          fi
+
+          git -C "$BADGE_DIR" config user.name "github-actions[bot]"
+          git -C "$BADGE_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$BADGE_DIR" commit -m "chore(badges): update Trivy CVE counts"
+          git -C "$BADGE_DIR" push origin badges
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
