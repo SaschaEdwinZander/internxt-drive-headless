@@ -37,19 +37,19 @@ commit_preprocessors = [
     { pattern = '\((\w+\s)?#([0-9]+)\)', replace = "" },
 ]
 commit_parsers = [
-    { message = "^feat", group = "<!-- 0 -->Added" },
-    { message = "^fix", group = "<!-- 1 -->Fixed" },
-    { message = "^security", group = "<!-- 2 -->Security" },
-    { message = "^perf", group = "<!-- 3 -->Performance" },
-    { message = "^refactor", group = "<!-- 4 -->Changed" },
-    { message = "^doc", group = "<!-- 5 -->Documentation" },
-    { message = "^test", group = "<!-- 6 -->Testing" },
+    { message = "^feat", group = "<!-- 00 -->Added" },
+    { message = "^fix", group = "<!-- 01 -->Fixed" },
+    { message = "^security", group = "<!-- 02 -->Security" },
+    { message = "^perf", group = "<!-- 03 -->Performance" },
+    { message = "^refactor", group = "<!-- 04 -->Changed" },
+    { message = "^doc", group = "<!-- 05 -->Documentation" },
+    { message = "^test", group = "<!-- 06 -->Testing" },
     { message = "^chore\\(release\\): prepare for", skip = true },
-    { message = "^chore\\(deps.*\\)", skip = true },
-    { message = "^chore|^ci|^build", group = "<!-- 7 -->Miscellaneous" },
-    { message = "^revert", group = "<!-- 8 -->Reverted" },
-    { body = ".*security", group = "<!-- 2 -->Security" },
-    { message = ".*", group = "<!-- 9 -->Other" },
+    { message = "^chore\\(deps.*\\)", group = "<!-- 07 -->Dependencies" },
+    { message = "^chore|^ci|^build", group = "<!-- 08 -->Miscellaneous" },
+    { message = "^revert", group = "<!-- 09 -->Reverted" },
+    { body = ".*security", group = "<!-- 02 -->Security" },
+    { message = ".*", group = "<!-- 10 -->Other" },
 ]
 protect_breaking_commits = true
 filter_commits = false
