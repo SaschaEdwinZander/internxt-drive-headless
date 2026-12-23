@@ -46,7 +46,7 @@ clap = { version = "4", features = ["derive", "env"] }
 rpassword = "7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-fuser = { version = "0.15", default-features = false, features = ["abi-7-31"] }
+fuser = { version = "0.17", default-features = false }
 libc = "0.2"
 rand = "0.8"
 

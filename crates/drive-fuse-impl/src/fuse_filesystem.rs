@@ -6,8 +6,9 @@ use drive_api::domain_model::{MountContext, ScopeTarget, VirtualMountSubdir};
 use drive_api::metadata_repository::MetadataRepository;
 use drive_api::write_staging::WriteStaging;
 use fuser::{
-    Filesystem, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry,
-    ReplyOpen, ReplyStatfs, ReplyWrite, Request, TimeOrNow,
+    BsdFileFlags, Errno, FileHandle, Filesystem, FopenFlags, Generation, INodeNo, LockOwner,
+    OpenAccMode, OpenFlags, RenameFlags, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory,
+    ReplyEmpty, ReplyEntry, ReplyOpen, ReplyStatfs, ReplyWrite, Request, TimeOrNow, WriteFlags,
 };
 use std::ffi::OsStr;
 use std::sync::Arc;
@@ -111,28 +112,28 @@ impl InternxtFsImpl {
 }
 
 impl Filesystem for InternxtFsImpl {
-    fn lookup(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
+    fn lookup(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
         let Some(name_str) = name.to_str() else {
-            reply.error(libc::EINVAL);
+            reply.error(Errno::EINVAL);
             return;
         };
-        match self.rt.block_on(self.lookup_impl(parent, name_str)) {
-            Ok(attr) => reply.entry(&TTL, &attr, 0),
-            Err(errno) => reply.error(errno),
+        match self.rt.block_on(self.lookup_impl(parent.0, name_str)) {
+            Ok(attr) => reply.entry(&TTL, &attr, Generation(0)),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
-    fn getattr(&mut self, _req: &Request<'_>, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
-        match self.rt.block_on(self.resolve_attr(ino)) {
+    fn getattr(&self, _req: &Request, ino: INodeNo, _fh: Option<FileHandle>, reply: ReplyAttr) {
+        match self.rt.block_on(self.resolve_attr(ino.0)) {
             Ok(attr) => reply.attr(&TTL, &attr),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn setattr(
-        &mut self,
-        _req: &Request<'_>,
-        ino: u64,
+        &self,
+        _req: &Request,
+        ino: INodeNo,
         _mode: Option<u32>,
         _uid: Option<u32>,
         _gid: Option<u32>,
@@ -140,21 +141,24 @@ impl Filesystem for InternxtFsImpl {
         _atime: Option<TimeOrNow>,
         mtime: Option<TimeOrNow>,
         _ctime: Option<SystemTime>,
-        fh: Option<u64>,
+        fh: Option<FileHandle>,
         _crtime: Option<SystemTime>,
         _chgtime: Option<SystemTime>,
         _bkuptime: Option<SystemTime>,
-        _flags: Option<u32>,
+        _flags: Option<BsdFileFlags>,
         reply: ReplyAttr,
     ) {
-        match self.rt.block_on(self.setattr_impl(ino, size, mtime, fh)) {
+        match self
+            .rt
+            .block_on(self.setattr_impl(ino.0, size, mtime, fh.map(|h| h.0)))
+        {
             Ok(attr) => reply.attr(&TTL, &attr),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
-    fn opendir(&mut self, _req: &Request<'_>, ino: u64, _flags: i32, reply: ReplyOpen) {
-        match self.inodes.get(ino) {
+    fn opendir(&self, _req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        match self.inodes.get(ino.0) {
             Some(
                 NodeKind::VirtualRoot
                 | NodeKind::VirtualTrashDir
@@ -162,110 +166,113 @@ impl Filesystem for InternxtFsImpl {
                 | NodeKind::VirtualWorkspacesDir
                 | NodeKind::DriveFolder { .. }
                 | NodeKind::TrashedFolder { .. },
-            ) => reply.opened(0, 0),
-            Some(_) => reply.error(libc::ENOTDIR),
-            None => reply.error(libc::ENOENT),
+            ) => reply.opened(FileHandle(0), FopenFlags::empty()),
+            Some(_) => reply.error(Errno::ENOTDIR),
+            None => reply.error(Errno::ENOENT),
         }
     }
 
     fn readdir(
-        &mut self,
-        _req: &Request<'_>,
-        ino: u64,
-        _fh: u64,
-        offset: i64,
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        _fh: FileHandle,
+        offset: u64,
         mut reply: ReplyDirectory,
     ) {
-        match self.rt.block_on(self.readdir_impl(ino)) {
+        match self.rt.block_on(self.readdir_impl(ino.0)) {
             Ok(entries) => {
                 for (i, (e_ino, kind, name)) in entries.into_iter().enumerate() {
-                    if (i as i64) < offset {
+                    if (i as u64) < offset {
                         continue;
                     }
-                    if reply.add(e_ino, (i + 1) as i64, kind, &name) {
+                    if reply.add(INodeNo(e_ino), (i + 1) as u64, kind, &name) {
                         break;
                     }
                 }
                 reply.ok();
             }
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn mkdir(
-        &mut self,
-        _req: &Request<'_>,
-        parent: u64,
+        &self,
+        _req: &Request,
+        parent: INodeNo,
         name: &OsStr,
         _mode: u32,
         _umask: u32,
         reply: ReplyEntry,
     ) {
         let Some(name_str) = name.to_str() else {
-            reply.error(libc::EINVAL);
+            reply.error(Errno::EINVAL);
             return;
         };
-        match self.rt.block_on(self.mkdir_impl(parent, name_str)) {
-            Ok(attr) => reply.entry(&TTL, &attr, 0),
-            Err(errno) => reply.error(errno),
+        match self.rt.block_on(self.mkdir_impl(parent.0, name_str)) {
+            Ok(attr) => reply.entry(&TTL, &attr, Generation(0)),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
-    fn rmdir(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEmpty) {
+    fn rmdir(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         let Some(name_str) = name.to_str() else {
-            reply.error(libc::EINVAL);
+            reply.error(Errno::EINVAL);
             return;
         };
-        match self.rt.block_on(self.rmdir_impl(parent, name_str)) {
+        match self.rt.block_on(self.rmdir_impl(parent.0, name_str)) {
             Ok(()) => reply.ok(),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
-    fn unlink(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEmpty) {
+    fn unlink(&self, _req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
         let Some(name_str) = name.to_str() else {
-            reply.error(libc::EINVAL);
+            reply.error(Errno::EINVAL);
             return;
         };
-        match self.rt.block_on(self.unlink_impl(parent, name_str)) {
+        match self.rt.block_on(self.unlink_impl(parent.0, name_str)) {
             Ok(()) => reply.ok(),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn rename(
-        &mut self,
-        _req: &Request<'_>,
-        parent: u64,
+        &self,
+        _req: &Request,
+        parent: INodeNo,
         name: &OsStr,
-        newparent: u64,
+        newparent: INodeNo,
         newname: &OsStr,
-        flags: u32,
+        flags: RenameFlags,
         reply: ReplyEmpty,
     ) {
         let (Some(src_name), Some(dst_name)) = (name.to_str(), newname.to_str()) else {
-            reply.error(libc::EINVAL);
+            reply.error(Errno::EINVAL);
             return;
         };
-        // RENAME_EXCHANGE (2) is not supported
-        if flags & 2 != 0 {
-            reply.error(libc::EINVAL);
+        // RENAME_EXCHANGE is not supported
+        if flags.contains(RenameFlags::RENAME_EXCHANGE) {
+            reply.error(Errno::EINVAL);
             return;
         }
-        let noreplace = (flags & 1) != 0;
-        match self
-            .rt
-            .block_on(self.rename_impl(parent, src_name, newparent, dst_name, noreplace))
-        {
+        let noreplace = flags.contains(RenameFlags::RENAME_NOREPLACE);
+        match self.rt.block_on(self.rename_impl(
+            parent.0,
+            src_name,
+            newparent.0,
+            dst_name,
+            noreplace,
+        )) {
             Ok(()) => reply.ok(),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn create(
-        &mut self,
-        _req: &Request<'_>,
-        parent: u64,
+        &self,
+        _req: &Request,
+        parent: INodeNo,
         name: &OsStr,
         _mode: u32,
         _umask: u32,
@@ -273,107 +280,112 @@ impl Filesystem for InternxtFsImpl {
         reply: ReplyCreate,
     ) {
         let Some(name_str) = name.to_str() else {
-            reply.error(libc::EINVAL);
+            reply.error(Errno::EINVAL);
             return;
         };
-        match self.rt.block_on(self.create_impl(parent, name_str)) {
-            Ok((attr, fh)) => reply.created(&TTL, &attr, 0, fh, 0),
-            Err(errno) => reply.error(errno),
+        match self.rt.block_on(self.create_impl(parent.0, name_str)) {
+            Ok((attr, fh)) => reply.created(
+                &TTL,
+                &attr,
+                Generation(0),
+                FileHandle(fh),
+                FopenFlags::empty(),
+            ),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
-    fn open(&mut self, _req: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
-        let acc_mode = flags & libc::O_ACCMODE;
-        let want_write = acc_mode == libc::O_WRONLY || acc_mode == libc::O_RDWR;
-        let truncate = (flags & libc::O_TRUNC) != 0;
-        match self.rt.block_on(self.open_impl(ino, want_write, truncate)) {
-            Ok(fh) => reply.opened(fh, 0),
-            Err(errno) => reply.error(errno),
+    fn open(&self, _req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        let acc_mode = flags.acc_mode();
+        let want_write = matches!(acc_mode, OpenAccMode::O_WRONLY | OpenAccMode::O_RDWR);
+        let truncate = (flags.0 & libc::O_TRUNC) != 0;
+        match self
+            .rt
+            .block_on(self.open_impl(ino.0, want_write, truncate))
+        {
+            Ok(fh) => reply.opened(FileHandle(fh), FopenFlags::empty()),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn read(
-        &mut self,
-        _req: &Request<'_>,
-        ino: u64,
-        fh: u64,
-        offset: i64,
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
         size: u32,
-        _flags: i32,
-        _lock_owner: Option<u64>,
+        _flags: OpenFlags,
+        _lock_owner: Option<LockOwner>,
         reply: ReplyData,
     ) {
-        if offset < 0 {
-            reply.error(libc::EINVAL);
-            return;
-        }
-        match self
-            .rt
-            .block_on(self.read_impl(ino, fh, offset as u64, size))
-        {
+        match self.rt.block_on(self.read_impl(ino.0, fh.0, offset, size)) {
             Ok(data) => reply.data(&data),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn write(
-        &mut self,
-        _req: &Request<'_>,
-        _ino: u64,
-        fh: u64,
-        offset: i64,
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
         data: &[u8],
-        _write_flags: u32,
-        _flags: i32,
-        _lock_owner: Option<u64>,
+        _write_flags: WriteFlags,
+        _flags: OpenFlags,
+        _lock_owner: Option<LockOwner>,
         reply: ReplyWrite,
     ) {
-        if offset < 0 {
-            reply.error(libc::EINVAL);
-            return;
-        }
-        match self.rt.block_on(self.write_impl(fh, offset as u64, data)) {
+        match self.rt.block_on(self.write_impl(fh.0, offset, data)) {
             Ok(n) => reply.written(n as u32),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn flush(
-        &mut self,
-        _req: &Request<'_>,
-        ino: u64,
-        fh: u64,
-        _lock_owner: u64,
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        _lock_owner: LockOwner,
         reply: ReplyEmpty,
     ) {
-        match self.rt.block_on(self.flush_impl(ino, fh)) {
+        match self.rt.block_on(self.flush_impl(ino.0, fh.0)) {
             Ok(()) => reply.ok(),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
-    fn fsync(&mut self, _req: &Request<'_>, ino: u64, fh: u64, _datasync: bool, reply: ReplyEmpty) {
-        match self.rt.block_on(self.fsync_impl(ino, fh)) {
+    fn fsync(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        _datasync: bool,
+        reply: ReplyEmpty,
+    ) {
+        match self.rt.block_on(self.fsync_impl(ino.0, fh.0)) {
             Ok(()) => reply.ok(),
-            Err(errno) => reply.error(errno),
+            Err(errno) => reply.error(Errno::from_i32(errno)),
         }
     }
 
     fn release(
-        &mut self,
-        _req: &Request<'_>,
-        ino: u64,
-        fh: u64,
-        _flags: i32,
-        _lock_owner: Option<u64>,
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        _flags: OpenFlags,
+        _lock_owner: Option<LockOwner>,
         _flush: bool,
         reply: ReplyEmpty,
     ) {
-        self.rt.block_on(self.release_impl(ino, fh));
+        self.rt.block_on(self.release_impl(ino.0, fh.0));
         reply.ok();
     }
 
-    fn statfs(&mut self, _req: &Request<'_>, _ino: u64, reply: ReplyStatfs) {
+    fn statfs(&self, _req: &Request, _ino: INodeNo, reply: ReplyStatfs) {
         let (max_bytes, used_bytes) = self.rt.block_on(self.statfs_impl());
         let bsize = BLOCK_SIZE_STAT as u64;
         let blocks = max_bytes / bsize;
@@ -382,9 +394,9 @@ impl Filesystem for InternxtFsImpl {
     }
 
     fn setxattr(
-        &mut self,
-        _req: &Request<'_>,
-        _ino: u64,
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
         _name: &OsStr,
         _value: &[u8],
         _flags: i32,
@@ -394,15 +406,15 @@ impl Filesystem for InternxtFsImpl {
         if self.options.ignore_metadata_errors {
             reply.ok();
         } else {
-            reply.error(libc::ENOSYS);
+            reply.error(Errno::ENOSYS);
         }
     }
 
-    fn removexattr(&mut self, _req: &Request<'_>, _ino: u64, _name: &OsStr, reply: ReplyEmpty) {
+    fn removexattr(&self, _req: &Request, _ino: INodeNo, _name: &OsStr, reply: ReplyEmpty) {
         if self.options.ignore_metadata_errors {
             reply.ok();
         } else {
-            reply.error(libc::ENOSYS);
+            reply.error(Errno::ENOSYS);
         }
     }
 }

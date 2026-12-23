@@ -4,7 +4,7 @@ use drive_api::app_config::AppConfig;
 use drive_api::app_error::{AppError, Result};
 use drive_api::domain_model::ScopeTarget;
 use drive_fuse_impl::{FuseMountOptions, InternxtFsImpl};
-use fuser::{MountOption, Session};
+use fuser::{Config as FuseConfig, MountOption, SessionACL};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -175,20 +175,20 @@ async fn cmd_mount(wiring: &AppWiring, opts: &MountOptions) -> Result<()> {
         fuse_options,
     );
 
-    let mut options = vec![
+    let mut fuse_config = FuseConfig::default();
+    fuse_config.mount_options = vec![
         MountOption::FSName("internxt".to_string()),
         MountOption::DefaultPermissions,
         MountOption::RW,
     ];
     if opts.allow_other {
-        options.push(MountOption::AllowOther);
+        fuse_config.acl = SessionACL::All;
     }
     if opts.auto_unmount {
-        options.push(MountOption::AutoUnmount);
+        fuse_config.mount_options.push(MountOption::AutoUnmount);
     }
 
-    let mut session = Session::new(fs, mountpoint, &options).map_err(AppError::Io)?;
-    let mut unmounter = session.unmount_callable();
+    let bg_session = fuser::spawn_mount2(fs, mountpoint, &fuse_config).map_err(AppError::Io)?;
 
     if let Some(pid_path) = opts.pid_file.as_deref() {
         if let Some(parent) = pid_path.parent() {
@@ -205,28 +205,40 @@ async fn cmd_mount(wiring: &AppWiring, opts: &MountOptions) -> Result<()> {
         info!(mountpoint = %mountpoint.display(), pid = std::process::id(), "Daemon FUSE mount active");
     }
 
-    let mut fuse_task = tokio::task::spawn_blocking(move || session.run());
-
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut poll_interval = tokio::time::interval(Duration::from_millis(200));
 
-    tokio::select! {
-        res = &mut fuse_task => {
-            match res {
-                Ok(Ok(())) => info!("FUSE session ended cleanly"),
-                Ok(Err(e)) => error!(error = %e, "FUSE session error"),
-                Err(e) => error!(error = %e, "FUSE task panicked"),
+    let should_unmount = loop {
+        tokio::select! {
+            _ = poll_interval.tick() => {
+                if bg_session.guard.is_finished() {
+                    break false;
+                }
+            }
+            _ = tokio::signal::ctrl_c() => {
+                info!("Received SIGINT, unmounting {}", mountpoint.display());
+                break true;
+            }
+            _ = sigterm.recv() => {
+                info!("Received SIGTERM, unmounting {}", mountpoint.display());
+                break true;
             }
         }
-        _ = tokio::signal::ctrl_c() => {
-            info!("Received SIGINT, unmounting {}", mountpoint.display());
-            let _ = unmounter.unmount();
-            let _ = fuse_task.await;
+    };
+
+    let join_res = tokio::task::spawn_blocking(move || {
+        if should_unmount {
+            bg_session.umount_and_join()
+        } else {
+            bg_session.join()
         }
-        _ = sigterm.recv() => {
-            info!("Received SIGTERM, unmounting {}", mountpoint.display());
-            let _ = unmounter.unmount();
-            let _ = fuse_task.await;
-        }
+    })
+    .await;
+
+    match join_res {
+        Ok(Ok(())) => info!("FUSE session ended cleanly"),
+        Ok(Err(e)) => error!(error = %e, "FUSE session error"),
+        Err(e) => error!(error = %e, "FUSE task panicked"),
     }
 
     refresh_handle.abort();

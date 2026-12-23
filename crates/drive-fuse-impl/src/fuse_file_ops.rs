@@ -1536,46 +1536,46 @@ mod tests {
             libc::EBADF
         );
         assert_eq!(
-            fix.fs.read_impl(c_attr.ino, c_fh, 6, 5).await.unwrap(),
+            fix.fs.read_impl(c_attr.ino.0, c_fh, 6, 5).await.unwrap(),
             b"fuse!"
         );
         assert_eq!(
             fix.fs
-                .read_impl(c_attr.ino, 999_999, 0, 5)
+                .read_impl(c_attr.ino.0, 999_999, 0, 5)
                 .await
                 .unwrap_err(),
             libc::EBADF
         );
 
         // open pending file while still pending (with truncate=true)
-        let p_fh2 = fix.fs.open_impl(c_attr.ino, true, true).await.unwrap();
+        let p_fh2 = fix.fs.open_impl(c_attr.ino.0, true, true).await.unwrap();
         assert_eq!(fix.fs.write_impl(p_fh2, 0, b"new data").await.unwrap(), 8);
         let sattr = fix
             .fs
-            .setattr_impl(c_attr.ino, Some(4), Some(TimeOrNow::Now), Some(p_fh2))
+            .setattr_impl(c_attr.ino.0, Some(4), Some(TimeOrNow::Now), Some(p_fh2))
             .await
             .unwrap();
         assert_eq!(sattr.size, 4);
 
-        fix.fs.fsync_impl(c_attr.ino, p_fh2).await.unwrap();
-        fix.fs.flush_impl(c_attr.ino, c_fh).await.unwrap();
-        fix.fs.release_impl(c_attr.ino, p_fh2).await;
-        fix.fs.release_impl(c_attr.ino, c_fh).await;
+        fix.fs.fsync_impl(c_attr.ino.0, p_fh2).await.unwrap();
+        fix.fs.flush_impl(c_attr.ino.0, c_fh).await.unwrap();
+        fix.fs.release_impl(c_attr.ino.0, p_fh2).await;
+        fix.fs.release_impl(c_attr.ino.0, c_fh).await;
         // Double release/flush/fsync missing handle are no-ops
-        fix.fs.flush_impl(c_attr.ino, 999_999).await.unwrap();
-        fix.fs.fsync_impl(c_attr.ino, 999_999).await.unwrap();
-        fix.fs.release_impl(c_attr.ino, 999_999).await;
+        fix.fs.flush_impl(c_attr.ino.0, 999_999).await.unwrap();
+        fix.fs.fsync_impl(c_attr.ino.0, 999_999).await.unwrap();
+        fix.fs.release_impl(c_attr.ino.0, 999_999).await;
 
         // Now node is promoted to DriveFile: create_impl on existing opens for write + truncate
         let (_ow_attr, ow_fh) = fix.fs.create_impl(INO_ROOT, "created.txt").await.unwrap();
         fix.fs.write_impl(ow_fh, 0, b"re-written").await.unwrap();
-        fix.fs.release_impl(c_attr.ino, ow_fh).await;
+        fix.fs.release_impl(c_attr.ino.0, ow_fh).await;
 
         // DriveFile setattr with size=0, size=3, and mtime
         let s0 = fix
             .fs
             .setattr_impl(
-                c_attr.ino,
+                c_attr.ino.0,
                 Some(0),
                 Some(TimeOrNow::SpecificTime(SystemTime::UNIX_EPOCH)),
                 None,
@@ -1585,7 +1585,7 @@ mod tests {
         assert_eq!(s0.size, 0);
         let s3 = fix
             .fs
-            .setattr_impl(c_attr.ino, Some(3), None, None)
+            .setattr_impl(c_attr.ino.0, Some(3), None, None)
             .await
             .unwrap();
         assert_eq!(s3.size, 3);
@@ -1772,19 +1772,19 @@ mod tests {
         let (attr, fh) = fix.fs.create_impl(INO_ROOT, "broken.bin").await.unwrap();
         fix.fs.write_impl(fh, 0, b"payload").await.unwrap();
 
-        let errno = fix.fs.flush_impl(attr.ino, fh).await.unwrap_err();
+        let errno = fix.fs.flush_impl(attr.ino.0, fh).await.unwrap_err();
         assert_eq!(errno, libc::EIO);
         assert_eq!(start_calls.load(Ordering::SeqCst), 1);
 
         // release_impl must NOT retry the failed upload, and must clean up staging + pending inode
-        fix.fs.release_impl(attr.ino, fh).await;
+        fix.fs.release_impl(attr.ino.0, fh).await;
         assert_eq!(
             start_calls.load(Ordering::SeqCst),
             1,
             "release must not duplicate a failed flush commit"
         );
         assert_eq!(fix.fs.temp_write.stats().active_sessions, 0);
-        assert!(fix.fs.inodes.get(attr.ino).is_none());
+        assert!(fix.fs.inodes.get(attr.ino.0).is_none());
     }
 
     #[tokio::test]
@@ -1907,11 +1907,11 @@ mod tests {
             .await
             .unwrap();
         fix.fs.write_impl(fh, 0, b"new-content").await.unwrap();
-        fix.fs.flush_impl(attr.ino, fh).await.unwrap();
+        fix.fs.flush_impl(attr.ino.0, fh).await.unwrap();
 
         // Still pending after flush because sync_on_close=false
         assert!(matches!(
-            fix.fs.inodes.get(attr.ino),
+            fix.fs.inodes.get(attr.ino.0),
             Some(NodeKind::PendingFile { .. })
         ));
 
@@ -1938,7 +1938,7 @@ mod tests {
         assert_eq!(old.status, "TRASHED");
 
         // Release commits under the renamed target.txt name
-        fix.fs.release_impl(attr.ino, fh).await;
+        fix.fs.release_impl(attr.ino.0, fh).await;
         let committed = fix
             .repo
             .find_child_file(SCOPE_PERSONAL, "root-1", "target.txt")

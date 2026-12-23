@@ -656,11 +656,11 @@ mod tests {
 
         // Virtual dir lookups
         assert_eq!(
-            fix.fs.lookup_impl(INO_ROOT, ".Trash").await.unwrap().ino,
+            fix.fs.lookup_impl(INO_ROOT, ".Trash").await.unwrap().ino.0,
             INO_TRASH
         );
         assert_eq!(
-            fix.fs.lookup_impl(INO_ROOT, "Backups").await.unwrap().ino,
+            fix.fs.lookup_impl(INO_ROOT, "Backups").await.unwrap().ino.0,
             INO_BACKUPS
         );
         assert_eq!(
@@ -668,7 +668,8 @@ mod tests {
                 .lookup_impl(INO_ROOT, "Workspaces")
                 .await
                 .unwrap()
-                .ino,
+                .ino
+                .0,
             INO_WORKSPACES
         );
 
@@ -700,7 +701,7 @@ mod tests {
         );
         assert_eq!(
             fix.fs
-                .lookup_impl(file_attr.ino, "child")
+                .lookup_impl(file_attr.ino.0, "child")
                 .await
                 .unwrap_err(),
             libc::ENOTDIR
@@ -728,10 +729,10 @@ mod tests {
         assert_eq!(fix.fs.readdir_impl(INO_WORKSPACES).await.unwrap().len(), 3);
         assert_eq!(fix.fs.readdir_impl(INO_BACKUPS).await.unwrap().len(), 3);
         assert_eq!(fix.fs.readdir_impl(INO_TRASH).await.unwrap().len(), 6);
-        assert_eq!(fix.fs.readdir_impl(docs_attr.ino).await.unwrap().len(), 3);
-        assert!(fix.fs.readdir_impl(tr_folder_attr.ino).await.is_ok());
+        assert_eq!(fix.fs.readdir_impl(docs_attr.ino.0).await.unwrap().len(), 3);
+        assert!(fix.fs.readdir_impl(tr_folder_attr.ino.0).await.is_ok());
         assert_eq!(
-            fix.fs.readdir_impl(file_attr.ino).await.unwrap_err(),
+            fix.fs.readdir_impl(file_attr.ino.0).await.unwrap_err(),
             libc::ENOTDIR
         );
 
@@ -741,13 +742,13 @@ mod tests {
             libc::EROFS
         );
         assert_eq!(
-            fix.fs.resolve_dir_scope(file_attr.ino).await.unwrap_err(),
+            fix.fs.resolve_dir_scope(file_attr.ino.0).await.unwrap_err(),
             libc::ENOTDIR
         );
 
         // mkdir EROFS on backup, EEXIST on existing Docs, and create+rmdir
         assert_eq!(
-            fix.fs.mkdir_impl(bk_attr.ino, "New").await.unwrap_err(),
+            fix.fs.mkdir_impl(bk_attr.ino.0, "New").await.unwrap_err(),
             libc::EROFS
         );
         assert_eq!(
@@ -759,7 +760,7 @@ mod tests {
 
         // rmdir EROFS on backup, ENOTEMPTY on Docs, ENOENT on missing, OK on Projects
         assert_eq!(
-            fix.fs.rmdir_impl(bk_attr.ino, "x").await.unwrap_err(),
+            fix.fs.rmdir_impl(bk_attr.ino.0, "x").await.unwrap_err(),
             libc::EROFS
         );
         assert_eq!(

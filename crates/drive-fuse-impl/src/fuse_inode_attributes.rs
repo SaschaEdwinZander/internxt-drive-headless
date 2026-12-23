@@ -3,7 +3,7 @@ use crate::fuse_io_diagnostics::FuseOpContext;
 use crate::fuse_open_handles::NodeKind;
 use chrono::{DateTime, Utc};
 use drive_api::domain_model::{FileRecord, FolderRecord};
-use fuser::{FileAttr, FileType};
+use fuser::{FileAttr, FileType, INodeNo};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const BLOCK_SIZE_STAT: u32 = 4096;
@@ -17,7 +17,7 @@ impl InternxtFsImpl {
         ctime: SystemTime,
     ) -> FileAttr {
         FileAttr {
-            ino,
+            ino: INodeNo(ino),
             size: 0,
             blocks: 0,
             atime: mtime,
@@ -44,7 +44,7 @@ impl InternxtFsImpl {
         ctime: SystemTime,
     ) -> FileAttr {
         FileAttr {
-            ino,
+            ino: INodeNo(ino),
             size,
             blocks: size.div_ceil(512),
             atime: mtime,
