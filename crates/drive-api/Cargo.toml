@@ -21,17 +21,17 @@ directories = "6"
 tokio = { version = "1", features = ["sync", "rt"] }
 
 # Cryptography
-aes = "0.8"
-ctr = "0.9"
-cbc = "0.1"
-aes-gcm = "0.10"
-cipher = { version = "0.4", features = ["block-padding"] }
-sha2 = "0.10"
-sha1 = "0.10"
-md-5 = "0.10"
-hmac = "0.12"
-pbkdf2 = { version = "0.12", features = ["simple"] }
-ripemd = "0.1"
+aes = "0.9"
+ctr = "0.10"
+cbc = "0.2"
+aes-gcm = "0.11"
+cipher = { version = "0.5", features = ["block-padding"] }
+sha2 = "0.11"
+sha1 = "0.11"
+md-5 = "0.11"
+hmac = "0.13"
+pbkdf2 = { version = "0.13", features = ["hmac"] }
+ripemd = "0.2"
 bip39 = "2"
 rand = "0.8"
 
