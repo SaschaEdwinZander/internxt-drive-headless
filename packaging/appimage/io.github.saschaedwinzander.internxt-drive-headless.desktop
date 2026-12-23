@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Internxt Drive Headless
+Comment=Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server
+Exec=internxt-drive-headless
+Icon=io.github.saschaedwinzander.internxt-drive-headless
+Terminal=true
+NoDisplay=true
+Categories=Utility;ConsoleOnly;

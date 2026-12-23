@@ -121,7 +121,7 @@ jobs:
           push: false
 
   packages:
-    name: Build & Smoke-Test .deb/.rpm Packages
+    name: Build & Smoke-Test .deb/.rpm/AppImage Packages
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -140,7 +140,7 @@ jobs:
           chmod 0755 dist/internxt-drive-headless
           ./dist/internxt-drive-headless -V
 
-      - name: Build .deb and .rpm packages
+      - name: Build .deb, .rpm, and AppImage packages
         run: ./packaging/build-packages.sh --binary dist/internxt-drive-headless --out dist
 
       - name: Smoke-test .deb package (debian:bookworm-slim)
@@ -177,4 +177,14 @@ jobs:
             test -f /etc/internxt-drive-headless/mcp.env
             dnf remove -y internxt-drive-headless
             test ! -e /usr/bin/internxt-drive-headless
+          '
+
+      - name: Smoke-test AppImage
+        run: |
+          (cd dist && sha256sum -c internxt-drive-headless-*-x86_64.AppImage.sha256)
+          test -s dist/internxt-drive-headless-*-x86_64.AppImage.zsync
+          chmod 0755 dist/internxt-drive-headless-*-x86_64.AppImage
+          ./dist/internxt-drive-headless-*-x86_64.AppImage --appimage-extract-and-run -V
+          docker run --rm -v "${PWD}/dist:/dist:ro" debian:bookworm-slim bash -euo pipefail -c '
+            /dist/internxt-drive-headless-*-x86_64.AppImage --appimage-extract-and-run -V
           '

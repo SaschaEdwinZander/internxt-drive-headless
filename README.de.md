@@ -75,7 +75,44 @@ Bei der Paketinstallation wird automatisch Folgendes eingerichtet:
 - Anlage der Konfigurationsdateien `/etc/internxt-drive-headless/mount.env` und `/etc/internxt-drive-headless/mcp.env` (`0640`, `root:internxt`, bleiben bei Upgrades erhalten)
 - Sicherstellen von `user_allow_other` in `/etc/fuse.conf`
 
-### Option 2: Vorgefertigte Linux-Binary (GitHub Releases)
+### Option 2: AppImage (Distributionsneutral, GitHub Releases)
+
+`internxt-drive-headless-<VERSION>-x86_64.AppImage` inkl. `.sha256`-Prüfsumme von den [GitHub Releases](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases) herunterladen:
+
+```bash
+sha256sum -c internxt-drive-headless-*-x86_64.AppImage.sha256
+chmod +x internxt-drive-headless-*-x86_64.AppImage
+./internxt-drive-headless-*-x86_64.AppImage -V
+```
+
+- **Moderne FUSE3-Runtime**: Gebaut mit der AppImage-`type2-runtime` (statisches `libfuse3`), sodass kein veraltetes `libfuse2` auf Ubuntu 24.04+, Fedora oder Rocky Linux 9 nötig ist. In Umgebungen ohne FUSE lässt sich das AppImage mit `--appimage-extract-and-run` starten (Hinweis: Der Unterbefehl `mount` benötigt zur Laufzeit weiterhin `fuse3` / `fusermount3` auf dem Host).
+- **Portabler Modus (`.AppImage.home` / `.AppImage.config`)**: Legt man neben dem AppImage ein leeres Verzeichnis `<Dateiname>.AppImage.home` (bzw. `.AppImage.config`) an, biegt die AppImage-Runtime `$HOME` (bzw. `$XDG_CONFIG_HOME`) in dieses Verzeichnis um — praktisch für getrennte Profile oder USB-Sticks.
+- **Delta-Updates (`AppImageUpdate`)**: Jedes Release enthält eine `.AppImage.zsync`-Datei und eingebettete `gh-releases-zsync`-Update-Metadaten für sparsame In-Place-Updates über `appimageupdatetool`, AppImageUpdate oder Gear Lever:
+  ```bash
+  appimageupdatetool internxt-drive-headless-*-x86_64.AppImage
+  ```
+
+> **Hinweis zum Thema Sandbox:** Ein AppImage ist von sich aus **keine** Sicherheits-Sandbox — es läuft mit deinen normalen Benutzerrechten genau wie die rohe Binary (`.AppImage.home` dient nur der Portabilität). Wenn du echte Prozess-/Dateisystem-Isolation für CLI- oder MCP-Aufrufe möchtest, kombiniere das AppImage mit **Firejail** oder **Bubblewrap (`bwrap`)**:
+>
+> ```bash
+> # Beispiel mit Firejail (isoliertes Home-Verzeichnis, eingeschränkte Rechte)
+> mkdir -p ~/internxt-sandbox
+> firejail --appimage --private="$HOME/internxt-sandbox" --caps.drop=all --nonewprivs \
+>   ./internxt-drive-headless-*-x86_64.AppImage list
+>
+> # Beispiel mit Bubblewrap (Read-Only-System, eigenes Home & /tmp, ohne FUSE in der Sandbox)
+> mkdir -p ~/internxt-sandbox
+> bwrap --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind /etc /etc \
+>   --proc /proc --dev /dev --tmpfs /tmp \
+>   --bind "$HOME/internxt-sandbox" "$HOME" \
+>   --ro-bind "$PWD/internxt-drive-headless-0.4.0-x86_64.AppImage" /app/internxt.AppImage \
+>   --unshare-pid --die-with-parent \
+>   /app/internxt.AppImage --appimage-extract-and-run list
+> ```
+>
+> **Hinweis zu FUSE-`mount`:** Um einen FUSE-Mount auf dem Host sichtbar zu machen, werden `/dev/fuse`, `fusermount3` und der Host-Mount-Namespace benötigt — genau das schotten strikte Sandboxen ab. Für isolierten FUSE-Mount-Betrieb empfehlen sich daher das [Container-Image](#option-4-container-image-ghcr) (mit `rshared`-Bind-Mount) oder die `.deb`/`.rpm`-System-Services unter dem dedizierten System-User `internxt`.
+
+### Option 3: Vorgefertigte Linux-Binary (GitHub Releases)
 
 `internxt-drive-headless-linux-x86_64` und `internxt-drive-headless-linux-x86_64.sha256` von den [GitHub Releases](https://github.com/SaschaEdwinZander/internxt-drive-headless/releases) herunterladen:
 
@@ -85,13 +122,13 @@ install -m 0755 internxt-drive-headless-linux-x86_64 ~/.local/bin/internxt-drive
 internxt-drive-headless -V
 ```
 
-### Option 3: Container-Image (GHCR)
+### Option 4: Container-Image (GHCR)
 
 ```bash
 docker pull ghcr.io/saschaedwinzander/internxt-drive-headless:latest
 ```
 
-### Option 4: Aus dem Quellcode bauen & Pakete lokal erzeugen
+### Option 5: Aus dem Quellcode bauen & Pakete lokal erzeugen
 
 Das mitgelieferte Skript [`assemble.sh`](./assemble.sh) baut eine optimierte Release-Binary unter `./dist/internxt-drive-headless` inkl. SHA256-Prüfsumme:
 
@@ -122,10 +159,14 @@ Alternativ direkt über Cargo:
 cargo build --release --locked
 ```
 
-Zum lokalen Erzeugen von `.deb`- und `.rpm`-Paketen (nutzt den `rockylinux:9`-Builder-Stage und `nfpm` lokal oder per `podman`/`docker`):
+Zum lokalen Erzeugen von `.deb`-, `.rpm`- und `.AppImage`-Paketen (nutzt den `rockylinux:9`-Builder-Stage sowie `nfpm` / `appimagetool` lokal oder per `podman`/`docker`):
 
 ```bash
+# Binary im Container bauen + alle Paketformate (.deb, .rpm, .AppImage + .zsync)
 ./packaging/build-packages.sh --build-in-container
+
+# Oder nur das AppImage aus einer vorhandenen Binary bauen
+./packaging/build-packages.sh --formats appimage
 ```
 
 ---

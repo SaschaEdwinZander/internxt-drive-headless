@@ -5,22 +5,26 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BIN_NAME="internxt-drive-headless"
+APPIMAGE_ID="io.github.saschaedwinzander.internxt-drive-headless"
 NFPM_IMAGE="${NFPM_IMAGE:-ghcr.io/goreleaser/nfpm:latest}"
+APPIMAGE_BUILDER_IMAGE="${APPIMAGE_BUILDER_IMAGE:-internxt-drive-headless-appimage-builder:packaging}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/dist}"
 BINARY_PATH=""
 BUILD_IN_CONTAINER=0
 VERSION=""
+FORMATS="deb,rpm,appimage"
 
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS]
 
-Builds .deb and .rpm packages (plus .sha256 checksums) for '$BIN_NAME' via nfpm.
+Builds .deb, .rpm, and .AppImage packages (plus .sha256 checksums and .zsync) for '$BIN_NAME'.
 
 Options:
   --binary <PATH>        Path to prebuilt x86_64 binary (default: <OUT_DIR>/$BIN_NAME)
   --build-in-container   Build the binary using Dockerfile (--target builder, rockylinux:9)
                          and extract it to <OUT_DIR>/$BIN_NAME before packaging
+  --formats <LIST>       Comma-separated list of formats: deb,rpm,appimage (default: deb,rpm,appimage)
   --version <VER>        Package version (fallback: INTERNXT_DRIVE_HEADLESS_VERSION -> git tag -> Cargo.toml)
   --out <DIR>            Output directory (default: ./dist)
   -h, --help             Show this help message
@@ -40,6 +44,14 @@ while [[ $# -gt 0 ]]; do
         --build-in-container)
             BUILD_IN_CONTAINER=1
             shift
+            ;;
+        --formats)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: --formats requires a comma-separated value (e.g. deb,rpm,appimage)." >&2
+                exit 1
+            fi
+            FORMATS="$2"
+            shift 2
             ;;
         --version)
             if [[ $# -lt 2 ]]; then
@@ -68,6 +80,36 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+BUILD_DEB=0
+BUILD_RPM=0
+BUILD_APPIMAGE=0
+
+IFS=',' read -r -a FORMAT_LIST <<< "$FORMATS"
+for fmt in "${FORMAT_LIST[@]}"; do
+    case "$fmt" in
+        deb)
+            BUILD_DEB=1
+            ;;
+        rpm)
+            BUILD_RPM=1
+            ;;
+        appimage)
+            BUILD_APPIMAGE=1
+            ;;
+        "")
+            ;;
+        *)
+            echo "Error: Unknown format '$fmt'. Supported formats: deb, rpm, appimage." >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ "$BUILD_DEB" -eq 0 && "$BUILD_RPM" -eq 0 && "$BUILD_APPIMAGE" -eq 0 ]]; then
+    echo "Error: No package formats selected." >&2
+    exit 1
+fi
 
 detect_container_engine() {
     if [[ -n "${CONTAINER_ENGINE:-}" ]]; then
@@ -120,6 +162,7 @@ resolve_version() {
 }
 
 PACKAGE_VERSION="$(resolve_version)"
+RELEASE_DATE="$(date -u +%Y-%m-%d)"
 mkdir -p "$OUT_DIR"
 ABS_OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
@@ -185,6 +228,18 @@ render_nfpm_config() {
     done < "$REPO_ROOT/packaging/nfpm.yaml"
 }
 
+render_appdata_xml() {
+    local src_xml="$1"
+    local dst_xml="$2"
+    local line
+    : > "$dst_xml"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line//\$\{PACKAGE_VERSION\}/$PACKAGE_VERSION}"
+        line="${line//\$\{RELEASE_DATE\}/$RELEASE_DATE}"
+        printf '%s\n' "$line" >> "$dst_xml"
+    done < "$src_xml"
+}
+
 run_nfpm() {
     local packager="$1"
     if command -v nfpm >/dev/null 2>&1; then
@@ -222,14 +277,124 @@ run_nfpm() {
     fi
 }
 
-echo "==> Packaging $BIN_NAME version $PACKAGE_VERSION (.deb, .rpm)..."
-run_nfpm deb
-run_nfpm rpm
+prepare_appdir() {
+    local appdir="$1"
+    mkdir -p \
+        "$appdir/usr/bin" \
+        "$appdir/usr/share/applications" \
+        "$appdir/usr/share/metainfo" \
+        "$appdir/usr/share/icons/hicolor/scalable/apps" \
+        "$appdir/usr/share/icons/hicolor/256x256/apps" \
+        "$appdir/usr/share/doc/$BIN_NAME"
+
+    install -m 0755 "$ABS_BINARY_PATH" "$appdir/usr/bin/$BIN_NAME"
+    install -m 0755 "$REPO_ROOT/packaging/appimage/AppRun" "$appdir/AppRun"
+    install -m 0644 \
+        "$REPO_ROOT/packaging/appimage/${APPIMAGE_ID}.desktop" \
+        "$appdir/usr/share/applications/${APPIMAGE_ID}.desktop"
+    install -m 0644 \
+        "$REPO_ROOT/packaging/appimage/${APPIMAGE_ID}.svg" \
+        "$appdir/usr/share/icons/hicolor/scalable/apps/${APPIMAGE_ID}.svg"
+    install -m 0644 "$REPO_ROOT/README.md" "$appdir/usr/share/doc/$BIN_NAME/README.md"
+    install -m 0644 "$REPO_ROOT/LICENSE" "$appdir/usr/share/doc/$BIN_NAME/LICENSE"
+
+    render_appdata_xml \
+        "$REPO_ROOT/packaging/appimage/${APPIMAGE_ID}.appdata.xml" \
+        "$appdir/usr/share/metainfo/${APPIMAGE_ID}.appdata.xml"
+    chmod 0644 "$appdir/usr/share/metainfo/${APPIMAGE_ID}.appdata.xml"
+
+    ln -sfn "usr/share/applications/${APPIMAGE_ID}.desktop" "$appdir/${APPIMAGE_ID}.desktop"
+}
+
+run_appimage() {
+    local appdir="$TMP_STAGE/AppDir"
+    local appimage_name="${BIN_NAME}-${PACKAGE_VERSION}-x86_64.AppImage"
+    local update_info="gh-releases-zsync|SaschaEdwinZander|internxt-drive-headless|latest|${BIN_NAME}-*-x86_64.AppImage.zsync"
+
+    prepare_appdir "$appdir"
+
+    if command -v appimagetool >/dev/null 2>&1 && command -v zsyncmake >/dev/null 2>&1; then
+        if command -v rsvg-convert >/dev/null 2>&1; then
+            rsvg-convert -w 256 -h 256 \
+                "$appdir/usr/share/icons/hicolor/scalable/apps/${APPIMAGE_ID}.svg" \
+                -o "$appdir/usr/share/icons/hicolor/256x256/apps/${APPIMAGE_ID}.png"
+            ln -sfn "usr/share/icons/hicolor/256x256/apps/${APPIMAGE_ID}.png" "$appdir/${APPIMAGE_ID}.png"
+            ln -sfn "usr/share/icons/hicolor/256x256/apps/${APPIMAGE_ID}.png" "$appdir/.DirIcon"
+        else
+            ln -sfn "usr/share/icons/hicolor/scalable/apps/${APPIMAGE_ID}.svg" "$appdir/${APPIMAGE_ID}.svg"
+            ln -sfn "usr/share/icons/hicolor/scalable/apps/${APPIMAGE_ID}.svg" "$appdir/.DirIcon"
+        fi
+        if command -v desktop-file-validate >/dev/null 2>&1; then
+            desktop-file-validate "$appdir/usr/share/applications/${APPIMAGE_ID}.desktop"
+        fi
+        if command -v appstreamcli >/dev/null 2>&1; then
+            appstreamcli validate --no-net "$appdir/usr/share/metainfo/${APPIMAGE_ID}.appdata.xml"
+        fi
+        (
+            cd "$TMP_STAGE"
+            ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 \
+                appimagetool \
+                --updateinformation "$update_info" \
+                "$appdir" \
+                "$TMP_STAGE/$appimage_name"
+        )
+    else
+        if ! ENGINE="$(detect_container_engine)"; then
+            echo "Error: Neither 'appimagetool'+'zsyncmake' nor 'podman'/'docker' found." >&2
+            exit 1
+        fi
+        echo "==> Building AppImage tool container ($ENGINE)..."
+        "$ENGINE" build \
+            -t "$APPIMAGE_BUILDER_IMAGE" \
+            -f "$REPO_ROOT/packaging/appimage.Dockerfile" \
+            "$REPO_ROOT/packaging"
+
+        local engine_args=(
+            run --rm
+            -w /work
+            -v "$TMP_STAGE:/work"
+            -e ARCH=x86_64
+        )
+        if [[ "$ENGINE" == "podman" ]]; then
+            engine_args+=(--security-opt label=disable)
+        else
+            engine_args+=(--user "$(id -u):$(id -g)")
+        fi
+
+        "$ENGINE" "${engine_args[@]}" \
+            "$APPIMAGE_BUILDER_IMAGE" \
+            bash -euo pipefail -c '
+                rsvg-convert -w 256 -h 256 \
+                    "/work/AppDir/usr/share/icons/hicolor/scalable/apps/'"${APPIMAGE_ID}"'.svg" \
+                    -o "/work/AppDir/usr/share/icons/hicolor/256x256/apps/'"${APPIMAGE_ID}"'.png"
+                ln -sfn "usr/share/icons/hicolor/256x256/apps/'"${APPIMAGE_ID}"'.png" "/work/AppDir/'"${APPIMAGE_ID}"'.png"
+                ln -sfn "usr/share/icons/hicolor/256x256/apps/'"${APPIMAGE_ID}"'.png" "/work/AppDir/.DirIcon"
+                desktop-file-validate "/work/AppDir/usr/share/applications/'"${APPIMAGE_ID}"'.desktop"
+                appstreamcli validate --no-net "/work/AppDir/usr/share/metainfo/'"${APPIMAGE_ID}"'.appdata.xml"
+                appimagetool \
+                    --runtime-file "$APPIMAGE_RUNTIME_FILE" \
+                    --updateinformation "'"${update_info}"'" \
+                    /work/AppDir \
+                    "/work/'"${appimage_name}"'"
+            '
+    fi
+}
+
+echo "==> Packaging $BIN_NAME version $PACKAGE_VERSION ($FORMATS)..."
+if [[ "$BUILD_DEB" -eq 1 ]]; then
+    run_nfpm deb
+fi
+if [[ "$BUILD_RPM" -eq 1 ]]; then
+    run_nfpm rpm
+fi
+if [[ "$BUILD_APPIMAGE" -eq 1 ]]; then
+    run_appimage
+fi
 
 shopt -s nullglob
-BUILT_PKGS=("$TMP_STAGE"/*.deb "$TMP_STAGE"/*.rpm)
+BUILT_PKGS=("$TMP_STAGE"/*.deb "$TMP_STAGE"/*.rpm "$TMP_STAGE"/*.AppImage)
 if [[ ${#BUILT_PKGS[@]} -eq 0 ]]; then
-    echo "Error: No packages were generated by nfpm." >&2
+    echo "Error: No packages were generated." >&2
     exit 1
 fi
 
@@ -240,4 +405,10 @@ for pkg in "${BUILT_PKGS[@]}"; do
         (cd "$ABS_OUT_DIR" && sha256sum "$pkg_name" > "${pkg_name}.sha256")
     fi
     echo "==> Created: $ABS_OUT_DIR/$pkg_name"
+done
+
+for zsync_file in "$TMP_STAGE"/*.AppImage.zsync; do
+    zsync_name="$(basename "$zsync_file")"
+    mv -f "$zsync_file" "$ABS_OUT_DIR/$zsync_name"
+    echo "==> Created: $ABS_OUT_DIR/$zsync_name"
 done
