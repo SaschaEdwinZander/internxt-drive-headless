@@ -660,7 +660,7 @@ dependencies = [
  "aes",
  "aes-gcm",
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bip39",
  "cbc",
  "cipher",
@@ -707,7 +707,7 @@ name = "drive-http-impl"
 version = "0.4.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "drive-api",
  "futures",
@@ -744,7 +744,7 @@ version = "0.4.0"
 dependencies = [
  "async-trait",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "drive-api",
  "drive-http-impl",
  "rmcp",
