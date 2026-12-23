@@ -3,7 +3,7 @@ use aes::Aes256;
 use aes_gcm::{AesGcm, KeyInit, Nonce, aead::Aead, aead::consts::U16};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use cbc::{Decryptor, Encryptor};
-use cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+use cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use md5::Md5;
 use pbkdf2::pbkdf2_hmac;
 use rand::RngCore;
@@ -53,7 +53,7 @@ pub fn openssl_salted_encrypt_with_salt(
     buf[..pt.len()].copy_from_slice(pt);
 
     let enc = Aes256CbcEnc::new(&key.into(), &iv.into())
-        .encrypt_padded_mut::<Pkcs7>(&mut buf, pt.len())
+        .encrypt_padded::<Pkcs7>(&mut buf, pt.len())
         .map_err(|e| AppError::Crypto(format!("AES-256-CBC encrypt failed: {e}")))?;
 
     let mut out = Vec::with_capacity(16 + enc.len());
@@ -77,7 +77,7 @@ pub fn openssl_salted_decrypt(hex_cipher: &str, secret: &str) -> Result<String> 
 
     let mut buf = bytes[16..].to_vec();
     let dec = Aes256CbcDec::new(&key.into(), &iv.into())
-        .decrypt_padded_mut::<Pkcs7>(&mut buf)
+        .decrypt_padded::<Pkcs7>(&mut buf)
         .map_err(|e| AppError::Crypto(format!("AES-256-CBC decrypt failed: {e}")))?;
 
     String::from_utf8(dec.to_vec())
@@ -123,8 +123,10 @@ pub fn decrypt_lib_aes_gcm(b64: &str, password: &str, iterations: u32) -> Result
 
     let cipher = Aes256Gcm16::new_from_slice(&key)
         .map_err(|e| AppError::Crypto(format!("AES-GCM key init error: {e}")))?;
+    let nonce =
+        Nonce::try_from(iv).map_err(|_| AppError::Crypto("Invalid AES-GCM IV length".into()))?;
     let pt = cipher
-        .decrypt(Nonce::from_slice(iv), combined.as_slice())
+        .decrypt(&nonce, combined.as_slice())
         .map_err(|e| AppError::Crypto(format!("AES-GCM decrypt failed: {e}")))?;
 
     String::from_utf8(pt)
@@ -151,7 +153,7 @@ pub fn openssl_salted_encrypt_b64_pbkdf2(plaintext: &[u8], secret: &[u8]) -> Res
     buf[..plaintext.len()].copy_from_slice(plaintext);
 
     let enc = Aes256CbcEnc::new(&key.into(), &iv.into())
-        .encrypt_padded_mut::<Pkcs7>(&mut buf, plaintext.len())
+        .encrypt_padded::<Pkcs7>(&mut buf, plaintext.len())
         .map_err(|e| AppError::Crypto(format!("AES-256-CBC encrypt failed: {e}")))?;
 
     let mut out = Vec::with_capacity(16 + enc.len());
@@ -182,7 +184,7 @@ pub fn openssl_salted_decrypt_b64_compat(b64_cipher: &str, secret: &[u8]) -> Res
     let try_decrypt = |key: [u8; 32], iv: [u8; 16]| -> Result<String> {
         let mut buf = ct.to_vec();
         let dec = Aes256CbcDec::new(&key.into(), &iv.into())
-            .decrypt_padded_mut::<Pkcs7>(&mut buf)
+            .decrypt_padded::<Pkcs7>(&mut buf)
             .map_err(|e| AppError::Crypto(format!("AES-256-CBC decrypt failed: {e}")))?;
         String::from_utf8(dec.to_vec())
             .map_err(|e| AppError::Crypto(format!("Decrypted text is not valid UTF-8: {e}")))
