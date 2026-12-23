@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "label": "Repo CVEs",
-  "message": "0 critical · 1 high",
-  "color": "orange"
+  "message": "0 critical · 0 high",
+  "color": "brightgreen"
 }
