@@ -28,7 +28,7 @@ aes-gcm = "0.10"
 cipher = { version = "0.4", features = ["block-padding"] }
 sha2 = "0.10"
 sha1 = "0.10"
-md-5 = "0.10"
+md-5 = "0.11"
 hmac = "0.12"
 pbkdf2 = { version = "0.12", features = ["simple"] }
 ripemd = "0.1"
