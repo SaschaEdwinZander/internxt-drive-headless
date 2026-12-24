@@ -304,6 +304,26 @@ internxt-drive-headless --credentials-file ~/.config/internxt-drive-headless/cre
 
 # Explicit login (if the account requires 2FA)
 internxt-drive-headless --credentials-file ~/.config/internxt-drive-headless/creds.json login --tfa 123456
+
+# Unattended 2FA via RFC 6238 TOTP (Base32 secret or otpauth:// URI)
+internxt-drive-headless create-credentials-file --totp-secret BASE32_SECRET ~/.config/internxt-drive-headless/creds.json
+# Or supply a separate secret file / env var (takes precedence over embedded 'totp_secret'):
+internxt-drive-headless --credentials-file ~/.config/internxt-drive-headless/creds.json \
+  --totp-secret-file /etc/internxt-drive-headless/totp.secret status
+```
+
+TOTP resolution order when 2FA is required: `--tfa` -> `--totp-secret-file` -> `INTERNXT_DRIVE_HEADLESS_TOTP_SECRET_FILE` -> `INTERNXT_DRIVE_HEADLESS_TOTP_SECRET` -> `totp_secret` in the credentials JSON file (Formats A, B, and C).
+
+#### Multi-Account Isolation (`--profile` / `--data-dir`)
+
+To run multiple independent Internxt accounts on the same host (including separate `credentials.json`, `drive.db`, `config.toml`, caches, and locks), use one of the global flags:
+
+```bash
+# Named profile under XDG config/data/cache `profiles/<NAME>` (env: INTERNXT_DRIVE_HEADLESS_PROFILE)
+internxt-drive-headless --profile work status
+
+# Explicit state directory (env: INTERNXT_DRIVE_HEADLESS_DATA_DIR; cache stored in <PATH>/cache)
+internxt-drive-headless --data-dir /srv/internxt/work status
 ```
 
 > **Note:** Accounts using pure OPAQUE/browser SSO cannot use password-based `--credentials-file` for initial login; use `login --sso-url` instead.

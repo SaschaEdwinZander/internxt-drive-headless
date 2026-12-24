@@ -33,17 +33,24 @@ impl CredentialsFileService for CredentialsFileServiceImpl {
         doc.decrypt_credentials_with_secret_file(self.secret_file.as_deref())
     }
 
-    fn create_credentials_file_with_options(
+    fn create_credentials_file_with_totp(
         &self,
         output: &Path,
         email: &str,
         password: &str,
         secret: &str,
         omit_secret: bool,
+        totp_secret: Option<&str>,
     ) -> Result<()> {
         let doc =
-            EncryptedCredentialsFile::create_with_options(email, password, secret, omit_secret)?;
+            EncryptedCredentialsFile::create_with_options(email, password, secret, omit_secret)?
+                .with_totp_secret(totp_secret.map(str::to_string))?;
         self.store.save_encrypted_credentials_file(output, &doc)
+    }
+
+    fn load_totp_secret(&self, cred_path: &Path) -> Result<Option<String>> {
+        let doc = self.store.load_encrypted_credentials_file(cred_path)?;
+        Ok(doc.totp_secret().map(str::to_string))
     }
 }
 

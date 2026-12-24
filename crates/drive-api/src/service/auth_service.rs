@@ -75,5 +75,21 @@ pub trait CredentialsFileService: Send + Sync {
         password: &str,
         secret: &str,
         omit_secret: bool,
+    ) -> Result<()> {
+        self.create_credentials_file_with_totp(output, email, password, secret, omit_secret, None)
+    }
+
+    fn create_credentials_file_with_totp(
+        &self,
+        output: &Path,
+        email: &str,
+        password: &str,
+        secret: &str,
+        omit_secret: bool,
+        totp_secret: Option<&str>,
     ) -> Result<()>;
+
+    fn load_totp_secret(&self, _cred_path: &Path) -> Result<Option<String>> {
+        Ok(None)
+    }
 }

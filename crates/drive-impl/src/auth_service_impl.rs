@@ -16,7 +16,7 @@ use drive_api::process_lock::{
 };
 use drive_api::service::AuthService;
 use drive_api::stored_credentials::{
-    LoginCheckResult, StoredCredentials, UserProfile, parse_sso_deeplink,
+    LoginCheckResult, StoredCredentials, UserProfile, parse_sso_deeplink, resolve_totp_code,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,6 +31,7 @@ pub struct AuthServiceImpl {
     credentials_store: Arc<dyn CredentialsStore>,
     credentials_file_store: Arc<dyn CredentialsFileStore>,
     credentials_secret_file: Option<PathBuf>,
+    totp_secret_file: Option<PathBuf>,
     process_locks: Option<Arc<dyn ProcessLockService>>,
 }
 
@@ -47,12 +48,18 @@ impl AuthServiceImpl {
             credentials_store,
             credentials_file_store,
             credentials_secret_file: None,
+            totp_secret_file: None,
             process_locks: None,
         }
     }
 
     pub fn with_credentials_secret_file(mut self, secret_file: Option<PathBuf>) -> Self {
         self.credentials_secret_file = secret_file;
+        self
+    }
+
+    pub fn with_totp_secret_file(mut self, totp_secret_file: Option<PathBuf>) -> Self {
+        self.totp_secret_file = totp_secret_file;
         self
     }
 
@@ -218,13 +225,22 @@ impl AuthService for AuthServiceImpl {
                 "Account uses OPAQUE/SSO login, which cannot use password-based --credentials-file; run `internxt-drive-headless login --sso-url ...` instead".into(),
             ));
         }
-        if check.tfa_required && tfa.is_none() {
-            return Err(AppError::Auth(
-                "Account requires 2FA; run `internxt-drive-headless login --credentials-file <PATH> --tfa <CODE>` first".into(),
-            ));
-        }
+        let effective_tfa = if check.tfa_required {
+            let code = match tfa {
+                Some(c) => Some(c),
+                None => resolve_totp_code(self.totp_secret_file.as_deref(), doc.totp_secret())?,
+            };
+            if code.is_none() {
+                return Err(AppError::Auth(
+                    "Account requires 2FA; provide --tfa <CODE>, --totp-secret-file <PATH>, or set 'totp_secret' in the credentials file".into(),
+                ));
+            }
+            code
+        } else {
+            tfa
+        };
 
-        self.login_with_password(&email, &password, &check.s_key, tfa)
+        self.login_with_password(&email, &password, &check.s_key, effective_tfa)
             .await
     }
 
@@ -785,5 +801,72 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(creds.read().await.new_token, fresh_jwt);
+    }
+
+    #[tokio::test]
+    async fn login_with_credentials_file_generates_totp_when_2fa_required() {
+        let server = MockServer::start().await;
+        let cfg = AppConfig {
+            drive_url: server.uri(),
+            ..Default::default()
+        };
+        let enc_salt = openssl_salted_encrypt("0011223344556677", &cfg.app_crypto_secret).unwrap();
+        let enc_mnemonic = openssl_salted_encrypt(MNEMONIC, "pw123").unwrap();
+        let now = now_unix_secs();
+        let fresh_jwt = make_jwt(now - 5, now + 86400);
+
+        Mock::given(method("POST"))
+            .and(path("/auth/login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sKey": enc_salt, "tfa": true, "useOpaqueLogin": false
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/auth/login/access"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "user": {
+                    "email": "u@e.com",
+                    "userId": "1",
+                    "mnemonic": enc_mnemonic,
+                    "rootFolderId": "rf",
+                    "uuid": "uu",
+                    "bridgeUser": "bu",
+                    "bucket": "bk"
+                },
+                "newToken": fresh_jwt
+            })))
+            .mount(&server)
+            .await;
+
+        let store = Arc::new(MemCredStore::default());
+        let file_store = Arc::new(MemCredFileStore::default());
+        let cred_path = PathBuf::from("/tmp/totp-login.json");
+        let doc = EncryptedCredentialsFile::create("u@e.com", "pw123", "sec")
+            .unwrap()
+            .with_totp_secret(Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into()))
+            .unwrap();
+        file_store
+            .save_encrypted_credentials_file(&cred_path, &doc)
+            .unwrap();
+
+        let client = Arc::new(DriveClientImpl::new(&cfg, None).unwrap());
+        let auth = AuthServiceImpl::new(cfg, client, store.clone(), file_store);
+
+        let creds = auth
+            .login_with_credentials_file(&cred_path, None)
+            .await
+            .unwrap();
+        assert_eq!(creds.new_token, fresh_jwt);
+
+        let requests = server.received_requests().await.unwrap();
+        let access_req = requests
+            .iter()
+            .find(|r| r.url.path() == "/auth/login/access")
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&access_req.body).unwrap();
+        let tfa = body["tfa"].as_str().expect("expected tfa code in request");
+        assert_eq!(tfa.len(), 6);
+        assert!(tfa.chars().all(|c| c.is_ascii_digit()));
     }
 }

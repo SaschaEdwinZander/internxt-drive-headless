@@ -28,12 +28,25 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
-    let paths = AppPaths::resolve()?;
+    let profile = cli.profile.as_deref().filter(|s| !s.is_empty());
+    let data_dir = cli
+        .data_dir
+        .as_deref()
+        .filter(|p| !p.as_os_str().is_empty());
+    let totp_secret_file = cli
+        .totp_secret_file
+        .clone()
+        .filter(|p| !p.as_os_str().is_empty());
+    let paths = AppPaths::resolve_with(profile, data_dir)?;
     paths.ensure_dirs()?;
     let config = AppConfig::load(&paths)?;
     config.save_default_if_missing(&paths)?;
 
-    let wiring =
-        AppWiring::new_with_secret_file(paths, config, cli.credentials_secret_file.clone())?;
+    let wiring = AppWiring::new_with_auth_files(
+        paths,
+        config,
+        cli.credentials_secret_file.clone(),
+        totp_secret_file,
+    )?;
     commands::dispatch(cli, &wiring).await
 }

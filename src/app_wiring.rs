@@ -29,6 +29,7 @@ pub struct AppWiring {
     pub paths: AppPaths,
     pub config: AppConfig,
     pub credentials_secret_file: Option<PathBuf>,
+    pub totp_secret_file: Option<PathBuf>,
     pub base_bridge: Arc<dyn StorageBridge>,
     pub auth_service: Arc<dyn AuthService>,
     pub credentials_file_service: Arc<dyn CredentialsFileService>,
@@ -51,10 +52,20 @@ impl AppWiring {
         Self::new_with_secret_file(paths, config, None)
     }
 
+    #[cfg(test)]
     pub fn new_with_secret_file(
         paths: AppPaths,
         config: AppConfig,
         credentials_secret_file: Option<PathBuf>,
+    ) -> Result<Self> {
+        Self::new_with_auth_files(paths, config, credentials_secret_file, None)
+    }
+
+    pub fn new_with_auth_files(
+        paths: AppPaths,
+        config: AppConfig,
+        credentials_secret_file: Option<PathBuf>,
+        totp_secret_file: Option<PathBuf>,
     ) -> Result<Self> {
         let base_client: Arc<dyn DriveClient> = Arc::new(DriveClientImpl::new(&config, None)?);
         let base_bridge: Arc<dyn StorageBridge> = Arc::new(StorageBridgeImpl::new(&config, None)?);
@@ -72,6 +83,7 @@ impl AppWiring {
                 credentials_file_store.clone(),
             )
             .with_credentials_secret_file(credentials_secret_file.clone())
+            .with_totp_secret_file(totp_secret_file.clone())
             .with_process_locks(process_locks.clone()),
         );
         let credentials_file_service: Arc<dyn CredentialsFileService> =
@@ -83,6 +95,7 @@ impl AppWiring {
             paths,
             config,
             credentials_secret_file,
+            totp_secret_file,
             base_bridge,
             auth_service,
             credentials_file_service,
@@ -91,21 +104,37 @@ impl AppWiring {
     }
 
     pub fn with_config(&self, config: AppConfig) -> Result<Self> {
-        Self::new_with_secret_file(
+        Self::new_with_auth_files(
             self.paths.clone(),
             config,
             self.credentials_secret_file.clone(),
+            self.totp_secret_file.clone(),
         )
     }
 
+    #[allow(dead_code)]
     pub fn with_credentials_secret_file(
         &self,
         credentials_secret_file: Option<PathBuf>,
     ) -> Result<Self> {
-        Self::new_with_secret_file(
+        Self::new_with_auth_files(
             self.paths.clone(),
             self.config.clone(),
             credentials_secret_file,
+            self.totp_secret_file.clone(),
+        )
+    }
+
+    pub fn with_auth_files(
+        &self,
+        credentials_secret_file: Option<PathBuf>,
+        totp_secret_file: Option<PathBuf>,
+    ) -> Result<Self> {
+        Self::new_with_auth_files(
+            self.paths.clone(),
+            self.config.clone(),
+            credentials_secret_file,
+            totp_secret_file,
         )
     }
 

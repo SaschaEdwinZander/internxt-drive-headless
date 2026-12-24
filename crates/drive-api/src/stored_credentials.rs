@@ -9,6 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::Path;
 use url::Url;
 
+pub use crate::crypto::totp::{ENV_TOTP_SECRET, ENV_TOTP_SECRET_FILE, resolve_totp_code};
+
 pub const ENV_CREDENTIALS_SECRET_FILE: &str = "INTERNXT_DRIVE_HEADLESS_CREDENTIALS_SECRET_FILE";
 pub const ENV_CREDENTIALS_SECRET: &str = "INTERNXT_DRIVE_HEADLESS_CREDENTIALS_SECRET";
 
@@ -58,10 +60,15 @@ pub enum EncryptedCredentialsFile {
     Encrypted {
         cred_enc: String,
         secret: Option<String>,
+        totp_secret: Option<String>,
     },
     /// Format C: plaintext JSON (`{ "email": "...", "password": "..." }`) for
     /// `systemd-creds encrypt` / Docker Secrets.
-    Plaintext { email: String, password: String },
+    Plaintext {
+        email: String,
+        password: String,
+        totp_secret: Option<String>,
+    },
 }
 
 #[derive(Serialize)]
@@ -69,12 +76,16 @@ struct SerializedEncrypted<'a> {
     cred_enc: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     secret: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    totp_secret: Option<&'a str>,
 }
 
 #[derive(Serialize)]
 struct SerializedPlaintext<'a> {
     email: &'a str,
     password: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    totp_secret: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -84,19 +95,32 @@ struct RawCredentialsFile {
     secret: Option<String>,
     email: Option<String>,
     password: Option<String>,
+    totp_secret: Option<String>,
 }
 
 impl Serialize for EncryptedCredentialsFile {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         match self {
-            Self::Encrypted { cred_enc, secret } => SerializedEncrypted {
+            Self::Encrypted {
+                cred_enc,
+                secret,
+                totp_secret,
+            } => SerializedEncrypted {
                 cred_enc,
                 secret: secret.as_deref(),
+                totp_secret: totp_secret.as_deref(),
             }
             .serialize(serializer),
-            Self::Plaintext { email, password } => {
-                SerializedPlaintext { email, password }.serialize(serializer)
+            Self::Plaintext {
+                email,
+                password,
+                totp_secret,
+            } => SerializedPlaintext {
+                email,
+                password,
+                totp_secret: totp_secret.as_deref(),
             }
+            .serialize(serializer),
         }
     }
 }
@@ -110,6 +134,18 @@ impl<'de> Deserialize<'de> for EncryptedCredentialsFile {
 
 impl EncryptedCredentialsFile {
     fn from_raw(raw: RawCredentialsFile) -> Result<Self> {
+        let totp_secret = match raw.totp_secret {
+            Some(s) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(AppError::Config(
+                        "Credentials file field 'totp_secret' cannot be empty".into(),
+                    ));
+                }
+                Some(trimmed.to_string())
+            }
+            None => None,
+        };
         match (raw.cred_enc, raw.secret, raw.email, raw.password) {
             (Some(cred_enc), secret, None, None) => {
                 if cred_enc.trim().is_empty() {
@@ -117,7 +153,11 @@ impl EncryptedCredentialsFile {
                         "Credentials file field 'cred_enc' cannot be empty".into(),
                     ));
                 }
-                Ok(Self::Encrypted { cred_enc, secret })
+                Ok(Self::Encrypted {
+                    cred_enc,
+                    secret,
+                    totp_secret,
+                })
             }
             (Some(_), _, Some(_), _) | (Some(_), _, _, Some(_)) => Err(AppError::Config(
                 "Invalid credentials file: cannot mix encrypted ('cred_enc') and plaintext ('email'/'password') fields".into(),
@@ -136,6 +176,7 @@ impl EncryptedCredentialsFile {
                 Ok(Self::Plaintext {
                     email: email_trimmed.to_string(),
                     password,
+                    totp_secret,
                 })
             }
             (None, None, Some(_), None) | (None, None, None, Some(_)) => Err(AppError::Config(
@@ -179,7 +220,44 @@ impl EncryptedCredentialsFile {
             Some(BASE64.encode(secret_bytes))
         };
 
-        Ok(Self::Encrypted { cred_enc, secret })
+        Ok(Self::Encrypted {
+            cred_enc,
+            secret,
+            totp_secret: None,
+        })
+    }
+
+    pub fn totp_secret(&self) -> Option<&str> {
+        match self {
+            Self::Encrypted { totp_secret, .. } | Self::Plaintext { totp_secret, .. } => {
+                totp_secret.as_deref()
+            }
+        }
+    }
+
+    pub fn with_totp_secret(mut self, totp_secret: Option<String>) -> Result<Self> {
+        let normalized = match totp_secret {
+            Some(s) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(AppError::Config(
+                        "Credentials file field 'totp_secret' cannot be empty".into(),
+                    ));
+                }
+                crate::crypto::totp::decode_base32(trimmed)?;
+                Some(trimmed.to_string())
+            }
+            None => None,
+        };
+        match &mut self {
+            Self::Encrypted {
+                totp_secret: slot, ..
+            }
+            | Self::Plaintext {
+                totp_secret: slot, ..
+            } => *slot = normalized,
+        }
+        Ok(self)
     }
 
     pub fn decrypt_credentials(&self) -> Result<(String, String)> {
@@ -191,7 +269,9 @@ impl EncryptedCredentialsFile {
         secret_file: Option<&Path>,
     ) -> Result<(String, String)> {
         match self {
-            Self::Plaintext { email, password } => {
+            Self::Plaintext {
+                email, password, ..
+            } => {
                 let email_trimmed = email.trim();
                 if email_trimmed.is_empty() || password.is_empty() {
                     return Err(AppError::Auth(
@@ -201,7 +281,9 @@ impl EncryptedCredentialsFile {
                 }
                 Ok((email_trimmed.to_string(), password.clone()))
             }
-            Self::Encrypted { cred_enc, secret } => {
+            Self::Encrypted {
+                cred_enc, secret, ..
+            } => {
                 let secret_bytes = match secret {
                     Some(embedded_b64) => {
                         let cleaned_secret: String = embedded_b64
@@ -392,6 +474,7 @@ mod tests {
         let doc = EncryptedCredentialsFile::Encrypted {
             secret: Some("TXlUZXN0U2VjcmV0ITQy".into()),
             cred_enc: "U2FsdGVkX1/o/K33apxURPnN6zVh0b6PIxlZ0lBo4AFgOdjjCzkw5ZkhM+IfMdtcTyqydODSXKhNI2Yzu6ZcDrn2E2nn7jz92GPWA+8jMiLDipXFwW8gPQCOVCJNYTV0".into(),
+            totp_secret: None,
         };
         let (email, pass) = doc.decrypt_credentials().unwrap();
         assert_eq!(email, "alice@example.com");
@@ -403,6 +486,7 @@ mod tests {
         let doc = EncryptedCredentialsFile::Encrypted {
             secret: Some("TXlUZXN0U2VjcmV0ITQy".into()),
             cred_enc: "U2FsdGVkX19xJXwTSUogaOdV+64fgzsYDSWZwvTe9RrmLyIP4vvLAO+H11InzGPHgFL9LJcZ5v7nSavdH95G+kCJyp8kReEIsoHFHThfDAsr3oPAsKfL+Se0HvhLgoe5".into(),
+            totp_secret: None,
         };
         let (email, pass) = doc.decrypt_credentials().unwrap();
         assert_eq!(email, "alice@example.com");
@@ -432,12 +516,14 @@ mod tests {
         let bad_b64 = EncryptedCredentialsFile::Encrypted {
             secret: Some("not!base64".into()),
             cred_enc: cred_enc.clone(),
+            totp_secret: None,
         };
         assert!(bad_b64.decrypt_credentials().is_err());
 
         let empty_sec = EncryptedCredentialsFile::Encrypted {
             secret: Some("".into()),
             cred_enc,
+            totp_secret: None,
         };
         assert!(empty_sec.decrypt_credentials().is_err());
     }
@@ -619,5 +705,60 @@ mod tests {
         let profile = UserProfile::from(&dto);
         assert_eq!(profile.email, "u@example.com");
         assert_eq!(profile.backups_bucket.as_deref(), Some("bbkt"));
+    }
+
+    #[test]
+    fn parses_totp_secret_and_resolves_totp_code_precedence() {
+        let _guard = SECRET_ENV_LOCK.lock().unwrap();
+        unsafe {
+            std::env::remove_var(ENV_TOTP_SECRET_FILE);
+            std::env::remove_var(ENV_TOTP_SECRET);
+        }
+
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        let doc = EncryptedCredentialsFile::create("u@e.com", "pw", "sec")
+            .unwrap()
+            .with_totp_secret(Some(format!("  {secret}  ")))
+            .unwrap();
+        assert_eq!(doc.totp_secret(), Some(secret));
+        let json = serde_json::to_string(&doc).unwrap();
+        let reparsed = EncryptedCredentialsFile::parse_json(&json).unwrap();
+        assert_eq!(reparsed.totp_secret(), Some(secret));
+
+        let plain = EncryptedCredentialsFile::parse_json(
+            r#"{"email":"u@e.com","password":"pw","totp_secret":"GEZDGNBVGY3TQOJQ"}"#,
+        )
+        .unwrap();
+        assert_eq!(plain.totp_secret(), Some("GEZDGNBVGY3TQOJQ"));
+
+        assert!(
+            EncryptedCredentialsFile::parse_json(
+                r#"{"email":"u@e.com","password":"pw","totp_secret":"   "}"#
+            )
+            .is_err()
+        );
+        assert!(
+            EncryptedCredentialsFile::create("u@e.com", "pw", "sec")
+                .unwrap()
+                .with_totp_secret(Some("not-valid!18".into()))
+                .is_err()
+        );
+
+        assert_eq!(resolve_totp_code(None, None).unwrap(), None);
+        let from_embedded = resolve_totp_code(None, Some(secret)).unwrap().unwrap();
+        assert_eq!(from_embedded.len(), 6);
+        assert!(from_embedded.chars().all(|c| c.is_ascii_digit()));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bad_file = tmp.path().join("bad.totp");
+        std::fs::write(&bad_file, "!!!").unwrap();
+        // Explicit file takes precedence over embedded secret
+        assert!(resolve_totp_code(Some(&bad_file), Some(secret)).is_err());
+
+        let good_file = tmp.path().join("good.totp");
+        std::fs::write(&good_file, format!("{secret}\n")).unwrap();
+        let from_file = resolve_totp_code(Some(&good_file), None).unwrap().unwrap();
+        assert_eq!(from_file.len(), 6);
+        assert!(from_file.chars().all(|c| c.is_ascii_digit()));
     }
 }

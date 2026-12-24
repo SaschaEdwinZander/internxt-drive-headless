@@ -24,6 +24,16 @@ pub async fn spawn_mount_daemon(paths: &AppPaths, opts: &MountOptions) -> Result
         .as_deref()
         .map(std::path::absolute)
         .transpose()?;
+    let abs_totp_secret = opts
+        .totp_secret_file
+        .as_deref()
+        .map(std::path::absolute)
+        .transpose()?;
+    let abs_data_dir = opts
+        .data_dir
+        .as_deref()
+        .map(std::path::absolute)
+        .transpose()?;
     let abs_staging_dir = opts
         .staging_dir
         .as_deref()
@@ -69,6 +79,15 @@ pub async fn spawn_mount_daemon(paths: &AppPaths, opts: &MountOptions) -> Result
     }
     if let Some(ref secret_path) = abs_cred_secret {
         cmd.arg("--credentials-secret-file").arg(secret_path);
+    }
+    if let Some(ref totp_path) = abs_totp_secret {
+        cmd.arg("--totp-secret-file").arg(totp_path);
+    }
+    if let Some(ref profile) = opts.profile {
+        cmd.arg("--profile").arg(profile);
+    }
+    if let Some(ref data_dir) = abs_data_dir {
+        cmd.arg("--data-dir").arg(data_dir);
     }
     cmd.arg("mount").arg(&abs_mountpoint);
     if let Some(ref ws) = opts.workspace {

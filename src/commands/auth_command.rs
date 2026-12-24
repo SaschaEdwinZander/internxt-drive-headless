@@ -1,6 +1,7 @@
 use super::prompt_line;
 use drive_api::app_error::{AppError, Result};
 use drive_api::service::{AuthService, CredentialsFileService};
+use drive_api::stored_credentials::resolve_totp_code;
 use std::path::Path;
 
 pub fn cmd_create_credentials_file(
@@ -9,6 +10,7 @@ pub fn cmd_create_credentials_file(
     email: Option<String>,
     secret: Option<String>,
     omit_secret: bool,
+    totp_secret: Option<&str>,
 ) -> Result<()> {
     let email = match email {
         Some(e) => e,
@@ -27,12 +29,13 @@ pub fn cmd_create_credentials_file(
         }
     };
 
-    cred_files.create_credentials_file_with_options(
+    cred_files.create_credentials_file_with_totp(
         output,
         &email,
         &password,
         &secret,
         omit_secret,
+        totp_secret,
     )?;
     if omit_secret {
         println!(
@@ -55,6 +58,7 @@ pub async fn cmd_login(
     sso_url: Option<String>,
     tfa: Option<String>,
     credentials_file: Option<&Path>,
+    totp_secret_file: Option<&Path>,
 ) -> Result<()> {
     if let Some(raw_url) = sso_url {
         let creds = auth.login_with_sso(&raw_url).await?;
@@ -73,7 +77,13 @@ pub async fn cmd_login(
         let tfa_code = if check.tfa_required {
             match tfa {
                 Some(c) => Some(c),
-                None => Some(prompt_line("2FA Code: ")?),
+                None => {
+                    let embedded = cred_files.load_totp_secret(cred_path)?;
+                    match resolve_totp_code(totp_secret_file, embedded.as_deref())? {
+                        Some(code) => Some(code),
+                        None => Some(prompt_line("2FA Code: ")?),
+                    }
+                }
             }
         } else {
             tfa
@@ -94,7 +104,16 @@ pub async fn cmd_login(
             );
             let input = prompt_line("Email or internxt:// URL: ")?;
             if input.starts_with("internxt://") {
-                return Box::pin(cmd_login(auth, cred_files, None, Some(input), tfa, None)).await;
+                return Box::pin(cmd_login(
+                    auth,
+                    cred_files,
+                    None,
+                    Some(input),
+                    tfa,
+                    None,
+                    totp_secret_file,
+                ))
+                .await;
             }
             input
         }
@@ -105,14 +124,26 @@ pub async fn cmd_login(
         println!("Note: account uses OPAQUE/SSO login. Please sign in via browser:");
         println!("  https://drive.internxt.com/login?universalLink=true");
         let url = prompt_line("Paste callback internxt://login-success?... URL: ")?;
-        return Box::pin(cmd_login(auth, cred_files, None, Some(url), None, None)).await;
+        return Box::pin(cmd_login(
+            auth,
+            cred_files,
+            None,
+            Some(url),
+            None,
+            None,
+            totp_secret_file,
+        ))
+        .await;
     }
 
     let password = rpassword::prompt_password("Password: ")?;
     let tfa_code = if check.tfa_required {
         match tfa {
             Some(c) => Some(c),
-            None => Some(prompt_line("2FA Code: ")?),
+            None => match resolve_totp_code(totp_secret_file, None)? {
+                Some(code) => Some(code),
+                None => Some(prompt_line("2FA Code: ")?),
+            },
         }
     } else {
         tfa

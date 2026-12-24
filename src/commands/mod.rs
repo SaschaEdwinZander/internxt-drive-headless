@@ -25,9 +25,15 @@ pub fn prompt_line(label: &str) -> Result<String> {
 pub async fn dispatch(cli: Cli, wiring: &AppWiring) -> Result<()> {
     let credentials_file = cli.credentials_file;
     let credentials_secret_file = cli.credentials_secret_file;
+    let totp_secret_file = cli.totp_secret_file.filter(|p| !p.as_os_str().is_empty());
+    let profile = cli.profile.filter(|s| !s.is_empty());
+    let data_dir = cli.data_dir.filter(|p| !p.as_os_str().is_empty());
     let owned_wiring;
-    let wiring = if credentials_secret_file != wiring.credentials_secret_file {
-        owned_wiring = wiring.with_credentials_secret_file(credentials_secret_file.clone())?;
+    let wiring = if credentials_secret_file != wiring.credentials_secret_file
+        || totp_secret_file != wiring.totp_secret_file
+    {
+        owned_wiring =
+            wiring.with_auth_files(credentials_secret_file.clone(), totp_secret_file.clone())?;
         &owned_wiring
     } else {
         wiring
@@ -46,6 +52,7 @@ pub async fn dispatch(cli: Cli, wiring: &AppWiring) -> Result<()> {
                 sso_url,
                 tfa,
                 credentials_file.as_deref(),
+                totp_secret_file.as_deref(),
             )
             .await
         }
@@ -54,12 +61,14 @@ pub async fn dispatch(cli: Cli, wiring: &AppWiring) -> Result<()> {
             email,
             secret,
             omit_secret,
+            totp_secret,
         } => auth_command::cmd_create_credentials_file(
             wiring.credentials_file_service.as_ref(),
             &output,
             email,
             secret,
             omit_secret,
+            totp_secret.as_deref(),
         ),
         Commands::Logout => auth_command::cmd_logout(wiring.auth_service.as_ref()).await,
         Commands::Status => drive_command::cmd_status(wiring, credentials_file.as_deref()).await,
@@ -176,6 +185,9 @@ pub async fn dispatch(cli: Cli, wiring: &AppWiring) -> Result<()> {
                 pid_file: effective_pid_file,
                 credentials_file,
                 credentials_secret_file,
+                totp_secret_file,
+                profile,
+                data_dir,
                 staging_dir,
                 staging_max_bytes,
                 upload_concurrency,
@@ -566,6 +578,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Status,
             },
             &wiring,
@@ -576,6 +591,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Sync {
                     workspace: None,
                     backups: true,
@@ -589,6 +607,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Ls {
                     path: "/".into(),
                     workspace: None,
@@ -609,6 +630,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Put {
                     local_path: local_up,
                     remote_path: "/up.txt".into(),
@@ -623,6 +647,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Get {
                     remote_path: "/hello.txt".into(),
                     local_path: Some(local_dl.clone()),
@@ -640,6 +667,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Mkdir {
                     remote_path: "/NewDir".into(),
                     workspace: None,
@@ -653,6 +683,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Rm {
                     remote_path: "/NewDir".into(),
                     workspace: None,
@@ -667,6 +700,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Workspaces {
                     action: WorkspaceCommands::List,
                 },
@@ -679,6 +715,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Workspaces {
                     action: WorkspaceCommands::Sync {
                         workspace_id: "ws-1".into(),
@@ -694,6 +733,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Backups {
                     action: BackupCommands::List,
                 },
@@ -706,6 +748,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Backups {
                     action: BackupCommands::Ls {
                         device: "Laptop".into(),
@@ -722,6 +767,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Backups {
                     action: BackupCommands::Restore {
                         device: "Laptop".into(),
@@ -741,6 +789,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Trash {
                     action: TrashCommands::List { no_sync: true },
                 },
@@ -753,6 +804,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Trash {
                     action: TrashCommands::Delete {
                         item_type: "file".into(),
@@ -768,6 +822,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Trash {
                     action: TrashCommands::Delete {
                         item_type: "folder".into(),
@@ -784,6 +841,9 @@ mod tests {
                 Cli {
                     credentials_file: None,
                     credentials_secret_file: None,
+                    totp_secret_file: None,
+                    profile: None,
+                    data_dir: None,
                     command: Commands::Trash {
                         action: TrashCommands::Delete {
                             item_type: "bad".into(),
@@ -800,6 +860,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Trash {
                     action: TrashCommands::Empty,
                 },
@@ -815,6 +878,9 @@ mod tests {
                 Cli {
                     credentials_file: None,
                     credentials_secret_file: None,
+                    totp_secret_file: None,
+                    profile: None,
+                    data_dir: None,
                     command: Commands::Mcp {
                         transport: McpTransportArg::Http,
                         bind: "127.0.0.1:0".into(),
@@ -844,6 +910,9 @@ mod tests {
             Cli {
                 credentials_file: Some(cred_json),
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Login {
                     email: None,
                     sso_url: None,
@@ -872,6 +941,9 @@ mod tests {
             Cli {
                 credentials_file: Some(cred_b_json),
                 credentials_secret_file: Some(cred_b_secret),
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Login {
                     email: None,
                     sso_url: None,
@@ -887,6 +959,9 @@ mod tests {
             Cli {
                 credentials_file: None,
                 credentials_secret_file: None,
+                totp_secret_file: None,
+                profile: None,
+                data_dir: None,
                 command: Commands::Logout,
             },
             &wiring,

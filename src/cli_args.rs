@@ -7,7 +7,7 @@ pub const APP_VERSION: &str = env!("INTERNXT_DRIVE_HEADLESS_VERSION");
 #[command(
     name = "internxt-drive-headless",
     version = APP_VERSION,
-    about = "Headless Rust Internxt Drive client with native FUSE mount and MCP server"
+    about = "Headless Rust Internxt Drive client with native FUSE mount, WebDAV, and MCP servers"
 )]
 pub struct Cli {
     /// Optional credentials JSON file (encrypted Format A/B or plaintext Format C) for automatic login
@@ -17,6 +17,35 @@ pub struct Cli {
     /// Optional file containing the decryption secret for Format B credentials files (trimmed UTF-8)
     #[arg(long, global = true, value_name = "PATH")]
     pub credentials_secret_file: Option<PathBuf>,
+
+    /// Optional file containing a Base32 TOTP secret or otpauth:// URI for unattended 2FA login
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        env = "INTERNXT_DRIVE_HEADLESS_TOTP_SECRET_FILE"
+    )]
+    pub totp_secret_file: Option<PathBuf>,
+
+    /// Isolated named profile under XDG config/data/cache `profiles/<NAME>` for multi-account setups
+    #[arg(
+        long,
+        global = true,
+        value_name = "NAME",
+        env = "INTERNXT_DRIVE_HEADLESS_PROFILE",
+        conflicts_with = "data_dir"
+    )]
+    pub profile: Option<String>,
+
+    /// Explicit root directory for config, credentials, SQLite index, and cache (multi-account isolation)
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        env = "INTERNXT_DRIVE_HEADLESS_DATA_DIR",
+        conflicts_with = "profile"
+    )]
+    pub data_dir: Option<PathBuf>,
 
     #[command(subcommand)]
     pub command: Commands,
@@ -49,6 +78,9 @@ pub enum Commands {
         /// Omit the 'secret' field from the output JSON (Format B; supply secret separately via --credentials-secret-file or env)
         #[arg(long, default_value_t = false)]
         omit_secret: bool,
+        /// Optional Base32 TOTP secret or otpauth:// URI to store for unattended 2FA logins
+        #[arg(long, value_name = "BASE32_OR_OTPAUTH")]
+        totp_secret: Option<String>,
     },
     /// Logout and remove local credentials
     Logout,
@@ -624,5 +656,55 @@ mod tests {
             }
             _ => panic!("expected Mount"),
         }
+    }
+
+    #[test]
+    fn parses_profile_data_dir_and_totp_flags() {
+        let cli = Cli::try_parse_from([
+            "internxt-drive-headless",
+            "--profile",
+            "work",
+            "--totp-secret-file",
+            "/etc/internxt/totp.secret",
+            "status",
+        ])
+        .unwrap();
+        assert_eq!(cli.profile.as_deref(), Some("work"));
+        assert_eq!(cli.data_dir, None);
+        assert_eq!(
+            cli.totp_secret_file,
+            Some(PathBuf::from("/etc/internxt/totp.secret"))
+        );
+
+        let cli_dir = Cli::try_parse_from([
+            "internxt-drive-headless",
+            "--data-dir",
+            "/srv/acct-a",
+            "create-credentials-file",
+            "/srv/acct-a/creds.json",
+            "--totp-secret",
+            "GEZDGNBVGY3TQOJQ",
+        ])
+        .unwrap();
+        assert_eq!(cli_dir.profile, None);
+        assert_eq!(cli_dir.data_dir, Some(PathBuf::from("/srv/acct-a")));
+        match cli_dir.command {
+            Commands::CreateCredentialsFile { totp_secret, .. } => {
+                assert_eq!(totp_secret.as_deref(), Some("GEZDGNBVGY3TQOJQ"));
+            }
+            _ => panic!("expected CreateCredentialsFile"),
+        }
+
+        assert!(
+            Cli::try_parse_from([
+                "internxt-drive-headless",
+                "--profile",
+                "work",
+                "--data-dir",
+                "/srv/acct-a",
+                "status",
+            ])
+            .is_err()
+        );
     }
 }

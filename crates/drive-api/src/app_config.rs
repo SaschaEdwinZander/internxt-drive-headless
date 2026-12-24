@@ -1,7 +1,7 @@
 use crate::app_error::{AppError, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_DRIVE_URL: &str = "https://gateway.internxt.com/drive";
 pub const DEFAULT_BRIDGE_URL: &str = "https://gateway.internxt.com/network";
@@ -78,15 +78,25 @@ pub struct AppPaths {
     pub temp_write_dir: PathBuf,
 }
 
-impl AppPaths {
-    pub fn resolve() -> Result<Self> {
-        let proj = ProjectDirs::from("com", "internxt", "internxt-drive-headless")
-            .ok_or_else(|| AppError::Config("Could not determine XDG directories".into()))?;
-        let config_dir = proj.config_dir().to_path_buf();
-        let data_dir = proj.data_dir().to_path_buf();
-        let cache_dir = proj.cache_dir().to_path_buf();
+pub fn validate_profile_name(name: &str) -> Result<&str> {
+    if name.is_empty() || name.len() > 64 {
+        return Err(AppError::Config(
+            "Profile name must be between 1 and 64 ASCII characters".into(),
+        ));
+    }
+    let mut chars = name.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
+    if !first_ok || !chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(AppError::Config(format!(
+            "Invalid profile name '{name}': use only ASCII letters, digits, '-' or '_', starting with a letter or digit"
+        )));
+    }
+    Ok(name)
+}
 
-        Ok(Self {
+impl AppPaths {
+    fn from_dirs(config_dir: PathBuf, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
+        Self {
             config_file: config_dir.join("config.toml"),
             credentials_file: data_dir.join("credentials.json"),
             db_file: data_dir.join("drive.db"),
@@ -95,7 +105,47 @@ impl AppPaths {
             config_dir,
             data_dir,
             cache_dir,
-        })
+        }
+    }
+
+    pub fn resolve() -> Result<Self> {
+        Self::resolve_with(None, None)
+    }
+
+    pub fn resolve_with(profile: Option<&str>, data_dir_override: Option<&Path>) -> Result<Self> {
+        let profile = profile.filter(|s| !s.is_empty());
+        let data_dir_override = data_dir_override.filter(|p| !p.as_os_str().is_empty());
+        if profile.is_some() && data_dir_override.is_some() {
+            return Err(AppError::Config(
+                "Cannot combine --profile with --data-dir".into(),
+            ));
+        }
+
+        if let Some(root) = data_dir_override {
+            let root = root.to_path_buf();
+            return Ok(Self::from_dirs(
+                root.clone(),
+                root.clone(),
+                root.join("cache"),
+            ));
+        }
+
+        let proj = ProjectDirs::from("com", "internxt", "internxt-drive-headless")
+            .ok_or_else(|| AppError::Config("Could not determine XDG directories".into()))?;
+        if let Some(name) = profile {
+            let name = validate_profile_name(name)?;
+            return Ok(Self::from_dirs(
+                proj.config_dir().join("profiles").join(name),
+                proj.data_dir().join("profiles").join(name),
+                proj.cache_dir().join("profiles").join(name),
+            ));
+        }
+
+        Ok(Self::from_dirs(
+            proj.config_dir().to_path_buf(),
+            proj.data_dir().to_path_buf(),
+            proj.cache_dir().to_path_buf(),
+        ))
     }
 
     pub fn ensure_dirs(&self) -> Result<()> {
@@ -200,6 +250,30 @@ mod tests {
         assert!(paths.data_dir.is_dir());
         assert!(paths.read_cache_dir.is_dir());
         assert!(paths.temp_write_dir.is_dir());
+    }
+
+    #[test]
+    fn resolves_profile_and_data_dir_overrides_and_validates_inputs() {
+        let custom = Path::new("/srv/internxt-account-a");
+        let overridden = AppPaths::resolve_with(None, Some(custom)).unwrap();
+        assert_eq!(overridden.config_dir, custom);
+        assert_eq!(overridden.data_dir, custom);
+        assert_eq!(overridden.cache_dir, custom.join("cache"));
+        assert_eq!(overridden.config_file, custom.join("config.toml"));
+        assert_eq!(overridden.credentials_file, custom.join("credentials.json"));
+        assert_eq!(overridden.db_file, custom.join("drive.db"));
+
+        let profiled = AppPaths::resolve_with(Some("work_2-eu"), None).unwrap();
+        assert!(profiled.config_dir.ends_with("profiles/work_2-eu"));
+        assert!(profiled.data_dir.ends_with("profiles/work_2-eu"));
+        assert!(profiled.cache_dir.ends_with("profiles/work_2-eu"));
+
+        assert!(AppPaths::resolve_with(Some("work"), Some(custom)).is_err());
+        assert!(AppPaths::resolve_with(Some(".."), None).is_err());
+        assert!(AppPaths::resolve_with(Some("-bad"), None).is_err());
+        assert!(AppPaths::resolve_with(Some("a/b"), None).is_err());
+        assert!(AppPaths::resolve_with(Some("has space"), None).is_err());
+        assert!(AppPaths::resolve_with(Some(""), Some(Path::new(""))).is_ok());
     }
 
     #[test]
