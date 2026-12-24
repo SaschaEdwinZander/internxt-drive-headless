@@ -2,15 +2,15 @@
 <component type="console-application">
   <id>io.github.saschaedwinzander.internxt-drive-headless</id>
   <name>Internxt Drive Headless</name>
-  <summary>Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server</summary>
+  <summary>Headless Rust Internxt Drive client with native Linux FUSE mount, WebDAV, and MCP servers</summary>
   <metadata_license>FSFAP</metadata_license>
   <project_license>AGPL-3.0-or-later</project_license>
   <developer_name>Sascha Edwin Zander</developer_name>
   <description>
     <p>
       Internxt Drive Headless is a native Rust command-line client for Internxt Drive
-      providing a Linux FUSE filesystem mount, CLI file and backup operations, and an
-      embedded Model Context Protocol (MCP) server.
+      providing a Linux FUSE filesystem mount, CLI file and backup operations, a WebDAV
+      server, and an embedded Model Context Protocol (MCP) server.
     </p>
   </description>
   <url type="homepage">https://github.com/SaschaEdwinZander/internxt-drive-headless</url>

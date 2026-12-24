@@ -44,6 +44,8 @@ commit_parsers = [
     { message = "^refactor", group = "<!-- 04 -->Changed" },
     { message = "^doc", group = "<!-- 05 -->Documentation" },
     { message = "^test", group = "<!-- 06 -->Testing" },
+    { message = "^Merge ", skip = true },
+    { message = "^chore: ignore local", skip = true },
     { message = "^chore\\(release\\): prepare for", skip = true },
     { message = "^chore\\(deps.*\\)", group = "<!-- 07 -->Dependencies" },
     { message = "^chore|^ci|^build", group = "<!-- 08 -->Miscellaneous" },

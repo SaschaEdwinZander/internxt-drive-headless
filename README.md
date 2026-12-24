@@ -83,8 +83,8 @@ internxt-drive-headless -V
 Package installation automatically:
 - installs `/usr/bin/internxt-drive-headless`
 - creates the dedicated `internxt` system user (home `/var/lib/internxt-drive-headless`) and default mountpoint `/mnt/internxt`
-- installs systemd service units (`/usr/lib/systemd/system/internxt-drive-headless-mount.service` and `internxt-drive-headless-mcp.service`, left disabled until configured)
-- installs configuration files `/etc/internxt-drive-headless/mount.env` and `/etc/internxt-drive-headless/mcp.env` (`0640`, `root:internxt`, preserved on upgrades)
+- installs systemd service units (`/usr/lib/systemd/system/internxt-drive-headless-mount.service`, `internxt-drive-headless-mcp.service`, and `internxt-drive-headless-webdav.service`, left disabled until configured)
+- installs configuration files `/etc/internxt-drive-headless/mount.env`, `/etc/internxt-drive-headless/mcp.env`, and `/etc/internxt-drive-headless/webdav.env` (`0640`, `root:internxt`, preserved on upgrades)
 - ensures `user_allow_other` is enabled in `/etc/fuse.conf`
 
 ### Option 2: AppImage (Distro-Neutral, GitHub Releases)
