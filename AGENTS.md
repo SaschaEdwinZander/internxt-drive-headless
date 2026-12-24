@@ -3,6 +3,8 @@
 ## Navigation
 
 - **Internxt protocol, crypto formats, or crate boundaries** → read [SPEC.md](./SPEC.md) first.
+- **Hexagonal architecture & anti-god-class rules** → read [docs/adr/](./docs/adr/) before adding operations to existing services or creating new adapters.
+- **Code review standards** → read [CODING_STANDARDS.md](./CODING_STANDARDS.md) during PR and diff reviews.
 - **Workspace crates (`crates/`):**
   - `drive-api`: domain models, crypto primitives, hexagonal traits
   - `drive-impl`: core application services (Auth, Sync, Drive)
@@ -12,7 +14,7 @@
   - `drive-fuse-impl`: Linux FUSE filesystem
   - `drive-mcp-impl`: MCP server (`stdio` / `http`)
   - `src/`: CLI entrypoints, wiring (`app_wiring.rs`), daemon process
-- **Linux packages, systemd units, AppImage, Docker** → `packaging/`, `systemd/`, `Dockerfile`, `.github/workflows/release.yml`.
+- **Adding a new adapter/service or changing Linux packages, systemd units, AppImage, Docker** → update `systemd/`, `packaging/` (`nfpm.yaml`, `systemd/`, `config/`), `.env.example`, `docker-compose.yml`, `Dockerfile`, and `.github/workflows/ci.yml`.
 
 ## Non-Obvious Conventions
 
