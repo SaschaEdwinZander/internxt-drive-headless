@@ -4,29 +4,32 @@ use chrono::{SecondsFormat, Utc};
 use drive_api::api_dto::CreateFileDto;
 use drive_api::app_error::{AppError, Result};
 use drive_api::domain_model::{
-    AccountStatus, BackupSyncSummary, DirListing, DownloadResult, FileRecord, ReadBytesResult,
-    ScopeTarget, SearchResults, SyncSummary, TrashedItemKind, UploadResult, backup_scope,
-    split_filename,
+    AccountStatus, BackupSyncSummary, DirListing, DownloadResult, ReadBytesResult, ScopeTarget,
+    SearchResults, SyncSummary, TrashedItemKind, UploadResult, backup_scope, split_filename,
 };
 use drive_api::drive_client::DriveClient;
 use drive_api::drive_path::{resolve_folder_path, resolve_parent_and_name};
 use drive_api::jwt_token::{evaluate_token_status, now_unix_secs};
 use drive_api::metadata_repository::MetadataRepository;
-use drive_api::process_lock::{ProcessLockGuard, ProcessLockService, scope_operation_lock_name};
+use drive_api::process_lock::{
+    DEFAULT_PROCESS_LOCK_POLL_INTERVAL, DEFAULT_PROCESS_LOCK_TIMEOUT, ProcessLockGuard,
+    ProcessLockService, acquire_process_lock, scope_operation_lock_name,
+};
 use drive_api::service::{DriveService, SyncService};
 use drive_api::storage_bridge::StorageBridge;
 use drive_api::stored_credentials::StoredCredentials;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tracing::warn;
 
 #[derive(Clone)]
 pub struct DriveServiceImpl {
-    repo: Arc<dyn MetadataRepository>,
-    sync_service: Arc<dyn SyncService>,
-    base_bridge: Arc<dyn StorageBridge>,
+    pub(crate) repo: Arc<dyn MetadataRepository>,
+    pub(crate) sync_service: Arc<dyn SyncService>,
+    pub(crate) base_bridge: Arc<dyn StorageBridge>,
     process_locks: Option<Arc<dyn ProcessLockService>>,
+    pub(crate) staging_dir: Option<PathBuf>,
+    pub(crate) staging_max_bytes: u64,
 }
 
 impl DriveServiceImpl {
@@ -40,6 +43,8 @@ impl DriveServiceImpl {
             sync_service,
             base_bridge,
             process_locks: None,
+            staging_dir: None,
+            staging_max_bytes: 0,
         }
     }
 
@@ -48,16 +53,27 @@ impl DriveServiceImpl {
         self
     }
 
-    async fn acquire_scope_lock(&self, scope: &str) -> Result<Option<Box<dyn ProcessLockGuard>>> {
+    pub fn with_staging_config(mut self, staging_dir: PathBuf, staging_max_bytes: u64) -> Self {
+        self.staging_dir = Some(staging_dir);
+        self.staging_max_bytes = staging_max_bytes;
+        self
+    }
+
+    pub(crate) async fn acquire_scope_lock(
+        &self,
+        scope: &str,
+    ) -> Result<Option<Box<dyn ProcessLockGuard>>> {
         let Some(process_locks) = &self.process_locks else {
             return Ok(None);
         };
-        loop {
-            if let Some(guard) = process_locks.try_lock(&scope_operation_lock_name(scope))? {
-                return Ok(Some(guard));
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        acquire_process_lock(
+            process_locks.as_ref(),
+            &scope_operation_lock_name(scope),
+            DEFAULT_PROCESS_LOCK_TIMEOUT,
+            DEFAULT_PROCESS_LOCK_POLL_INTERVAL,
+        )
+        .await
+        .map(Some)
     }
 
     async fn upload_from_path_and_commit(
@@ -68,17 +84,6 @@ impl DriveServiceImpl {
         size: u64,
     ) -> Result<UploadResult> {
         let _scope_lock = self.acquire_scope_lock(&target.scope).await?;
-        self.upload_from_path_and_commit_locked(target, local_path, resolved_remote, size)
-            .await
-    }
-
-    async fn upload_from_path_and_commit_locked(
-        &self,
-        target: &ScopeTarget,
-        local_path: &Path,
-        resolved_remote: String,
-        size: u64,
-    ) -> Result<UploadResult> {
         let (parent, name) = resolve_parent_and_name(
             self.repo.as_ref(),
             &target.scope,
@@ -590,178 +595,15 @@ impl DriveService for DriveServiceImpl {
         workspace: Option<&str>,
         overwrite: bool,
     ) -> Result<()> {
-        let client_arc = client.with_workspace_header(None);
-        let target = resolve_target(creds, &client_arc, &self.base_bridge, workspace).await?;
-        self.sync_service
-            .ensure_synced_if_needed(&target, false)
-            .await?;
-        if target.read_only {
-            return Err(AppError::InvalidPath("Scope is read-only".into()));
-        }
-        let scope_lock = self.acquire_scope_lock(&target.scope).await?;
-        let mut remote_changed = false;
-        let result = async {
-            let (source_parent, source_name) = resolve_parent_and_name(
-                self.repo.as_ref(),
-                &target.scope,
-                &target.root_uuid,
-                source_path,
-            )
-            .await?;
-            let (destination_parent, destination_name) = resolve_parent_and_name(
-                self.repo.as_ref(),
-                &target.scope,
-                &target.root_uuid,
-                destination_path,
-            )
-            .await?;
-            let source_file = self
-                .repo
-                .find_child_file(&target.scope, &source_parent.uuid, &source_name)
-                .await?;
-            let source_folder = self
-                .repo
-                .find_child_folder(&target.scope, &source_parent.uuid, &source_name)
-                .await?;
-            if source_file.is_none() && source_folder.is_none() {
-                return Err(AppError::NotFound(format!(
-                    "Remote item not found: {source_path}"
-                )));
-            }
-            let destination_file = self
-                .repo
-                .find_child_file(&target.scope, &destination_parent.uuid, &destination_name)
-                .await?;
-            let destination_folder = self
-                .repo
-                .find_child_folder(&target.scope, &destination_parent.uuid, &destination_name)
-                .await?;
-
-            if source_parent.uuid == destination_parent.uuid && source_name == destination_name {
-                return Ok(());
-            }
-            if source_folder.is_some()
-                && destination_path.starts_with(&format!("{}/", source_path.trim_end_matches('/')))
-                || destination_folder.is_some()
-                    && source_path
-                        .starts_with(&format!("{}/", destination_path.trim_end_matches('/')))
-            {
-                return Err(AppError::InvalidPath("Overlapping trees".into()));
-            }
-            if !overwrite && (destination_file.is_some() || destination_folder.is_some()) {
-                return Err(AppError::AlreadyExists(format!(
-                    "Destination already exists: {destination_path}"
-                )));
-            }
-
-            if let Some(dest_file) = destination_file {
-                target
-                    .drive_client
-                    .move_to_trash("file", &dest_file.uuid)
-                    .await?;
-                remote_changed = true;
-                self.repo
-                    .mark_file_status(&target.scope, &dest_file.uuid, "TRASHED")
-                    .await?;
-            }
-            if let Some(dest_folder) = destination_folder {
-                target
-                    .drive_client
-                    .move_to_trash("folder", &dest_folder.uuid)
-                    .await?;
-                remote_changed = true;
-                self.repo
-                    .mark_folder_status(&target.scope, &dest_folder.uuid, "TRASHED")
-                    .await?;
-            }
-
-            if let Some(source) = source_file {
-                if source.folder_uuid != destination_parent.uuid {
-                    target
-                        .drive_client
-                        .move_file(&source.uuid, &destination_parent.uuid)
-                        .await?;
-                    remote_changed = true;
-                    self.repo
-                        .update_file_folder(&target.scope, &source.uuid, &destination_parent.uuid)
-                        .await?;
-                }
-                if source_name != destination_name {
-                    let (plain_name, extension) = split_filename(&destination_name);
-                    let dto = target
-                        .drive_client
-                        .rename_file(&source.uuid, &plain_name, &extension)
-                        .await?;
-                    remote_changed = true;
-                    self.repo
-                        .upsert_files(&target.scope, std::slice::from_ref(&dto))
-                        .await?;
-                    self.repo
-                        .update_file_folder(&target.scope, &source.uuid, &destination_parent.uuid)
-                        .await?;
-                }
-                return Ok(());
-            }
-
-            let source = source_folder.expect("source folder checked above");
-            if source_name == destination_name
-                && source.parent_uuid.as_deref() == Some(&destination_parent.uuid)
-            {
-                return Ok(());
-            }
-            let mut ancestor = Some(destination_parent.uuid.clone());
-            while let Some(uuid) = ancestor {
-                if uuid == source.uuid {
-                    return Err(AppError::InvalidPath(
-                        "A folder cannot be moved into itself or one of its descendants".into(),
-                    ));
-                }
-                ancestor = self
-                    .repo
-                    .get_folder(&target.scope, &uuid)
-                    .await?
-                    .and_then(|folder| folder.parent_uuid);
-            }
-            if source.parent_uuid.as_deref() != Some(&destination_parent.uuid) {
-                let dto = target
-                    .drive_client
-                    .move_folder(&source.uuid, &destination_parent.uuid)
-                    .await?;
-                remote_changed = true;
-                self.repo
-                    .upsert_folders(&target.scope, std::slice::from_ref(&dto))
-                    .await?;
-            }
-            if source_name != destination_name {
-                let dto = target
-                    .drive_client
-                    .rename_folder(&source.uuid, &destination_name)
-                    .await?;
-                remote_changed = true;
-                self.repo
-                    .upsert_folders(&target.scope, std::slice::from_ref(&dto))
-                    .await?;
-            }
-            Ok(())
-        }
-        .await;
-
-        if result.is_err() && remote_changed {
-            drop(scope_lock);
-            if let Err(error) = self
-                .sync_service
-                .sync_scope(
-                    target.drive_client.as_ref(),
-                    &target.scope,
-                    &target.root_uuid,
-                    target.workspace_id.as_deref(),
-                )
-                .await
-            {
-                warn!(scope = %target.scope, error = %error, "Failed reconciling metadata after a partial move");
-            }
-        }
-        result
+        self.move_path_impl(
+            creds,
+            client,
+            source_path,
+            destination_path,
+            workspace,
+            overwrite,
+        )
+        .await
     }
 
     async fn copy_path(
@@ -773,7 +615,7 @@ impl DriveService for DriveServiceImpl {
         workspace: Option<&str>,
         overwrite: bool,
     ) -> Result<()> {
-        self.copy_tree(
+        self.copy_path_impl(
             creds,
             client,
             source_path,
@@ -783,252 +625,6 @@ impl DriveService for DriveServiceImpl {
         )
         .await
     }
-}
-
-impl DriveServiceImpl {
-    async fn copy_file_to_path_locked(
-        &self,
-        target: &ScopeTarget,
-        source: &FileRecord,
-        destination_path: &str,
-    ) -> Result<()> {
-        let staged_copy = tempfile::NamedTempFile::new()?;
-        if source.size > 0 && source.file_id.is_empty() {
-            return Err(AppError::InvalidPath("Missing source content".into()));
-        }
-        if source.size > 0 && !source.file_id.is_empty() {
-            let bucket = if source.bucket.is_empty() {
-                target.bucket.as_str()
-            } else {
-                source.bucket.as_str()
-            };
-            target
-                .bridge_client
-                .download_to_file(
-                    &target.bridge_creds,
-                    &target.mnemonic,
-                    bucket,
-                    &source.file_id,
-                    staged_copy.path(),
-                )
-                .await?;
-        }
-        self.upload_from_path_and_commit_locked(
-            target,
-            staged_copy.path(),
-            destination_path.to_string(),
-            source.size.max(0) as u64,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn copy_tree(
-        &self,
-        creds: &StoredCredentials,
-        client: &dyn DriveClient,
-        source_path: &str,
-        destination_path: &str,
-        workspace: Option<&str>,
-        overwrite: bool,
-    ) -> Result<()> {
-        let client_arc = client.with_workspace_header(None);
-        let target = resolve_target(creds, &client_arc, &self.base_bridge, workspace).await?;
-        self.sync_service
-            .ensure_synced_if_needed(&target, false)
-            .await?;
-        if target.read_only {
-            return Err(AppError::InvalidPath("Scope is read-only".into()));
-        }
-        let scope_lock = self.acquire_scope_lock(&target.scope).await?;
-        let mut remote_changed = false;
-        let result = async {
-            let (source_parent, source_name) = resolve_parent_and_name(
-                self.repo.as_ref(),
-                &target.scope,
-                &target.root_uuid,
-                source_path,
-            )
-            .await?;
-            let (destination_parent, destination_name) = resolve_parent_and_name(
-                self.repo.as_ref(),
-                &target.scope,
-                &target.root_uuid,
-                destination_path,
-            )
-            .await?;
-            let source_file = self
-                .repo
-                .find_child_file(&target.scope, &source_parent.uuid, &source_name)
-                .await?;
-            let source_folder = self
-                .repo
-                .find_child_folder(&target.scope, &source_parent.uuid, &source_name)
-                .await?;
-            if source_file.is_none() && source_folder.is_none() {
-                return Err(AppError::NotFound(format!(
-                    "Remote item not found: {source_path}"
-                )));
-            }
-            let destination_file = self
-                .repo
-                .find_child_file(&target.scope, &destination_parent.uuid, &destination_name)
-                .await?;
-            let destination_folder = self
-                .repo
-                .find_child_folder(&target.scope, &destination_parent.uuid, &destination_name)
-                .await?;
-
-            if let Some(source) = &source_file {
-                if destination_file
-                    .as_ref()
-                    .is_some_and(|dest| dest.uuid == source.uuid)
-                {
-                    return Ok(());
-                }
-                if destination_folder.is_some() {
-                    return Err(AppError::AlreadyExists(format!(
-                        "A folder already exists at the destination: {destination_path}"
-                    )));
-                }
-                if destination_file.is_some() && !overwrite {
-                    return Err(AppError::AlreadyExists(format!(
-                        "Destination already exists: {destination_path}"
-                    )));
-                }
-                remote_changed = true;
-                return self
-                    .copy_file_to_path_locked(&target, source, destination_path)
-                    .await;
-            }
-
-            let source = source_folder.expect("source folder checked above");
-            if source_path.starts_with(&format!("{}/", destination_path.trim_end_matches('/'))) {
-                return Err(AppError::InvalidPath("Overlapping trees".into()));
-            }
-            if destination_folder
-                .as_ref()
-                .is_some_and(|dest| dest.uuid == source.uuid)
-            {
-                return Ok(());
-            }
-            if destination_file.is_some() && !overwrite {
-                return Err(AppError::AlreadyExists(format!(
-                    "Destination already exists: {destination_path}"
-                )));
-            }
-            if destination_folder.is_some() && !overwrite {
-                return Err(AppError::AlreadyExists(format!(
-                    "Destination already exists: {destination_path}"
-                )));
-            }
-
-            let mut ancestor = Some(destination_parent.uuid.clone());
-            while let Some(uuid) = ancestor {
-                if uuid == source.uuid {
-                    return Err(AppError::InvalidPath(
-                        "A folder cannot be copied into itself or one of its descendants".into(),
-                    ));
-                }
-                ancestor = self
-                    .repo
-                    .get_folder(&target.scope, &uuid)
-                    .await?
-                    .and_then(|folder| folder.parent_uuid);
-            }
-
-            if let Some(dest_file) = destination_file {
-                target
-                    .drive_client
-                    .move_to_trash("file", &dest_file.uuid)
-                    .await?;
-                remote_changed = true;
-                self.repo
-                    .mark_file_status(&target.scope, &dest_file.uuid, "TRASHED")
-                    .await?;
-            }
-            if let Some(dest_folder) = destination_folder {
-                target
-                    .drive_client
-                    .move_to_trash("folder", &dest_folder.uuid)
-                    .await?;
-                remote_changed = true;
-                self.repo
-                    .mark_folder_status(&target.scope, &dest_folder.uuid, "TRASHED")
-                    .await?;
-            }
-
-            let root_copy = target
-                .drive_client
-                .create_folder(&destination_parent.uuid, &destination_name)
-                .await?;
-            remote_changed = true;
-            let root_copy_uuid = root_copy.uuid.clone();
-            self.repo
-                .upsert_folders(&target.scope, std::slice::from_ref(&root_copy))
-                .await?;
-
-            let mut pending = vec![(source.uuid, root_copy_uuid, destination_path.to_string())];
-            while let Some((source_uuid, destination_uuid, destination_dir)) = pending.pop() {
-                for child in self
-                    .repo
-                    .list_child_folders(&target.scope, &source_uuid)
-                    .await?
-                {
-                    let copied = target
-                        .drive_client
-                        .create_folder(&destination_uuid, &child.plain_name)
-                        .await?;
-                    remote_changed = true;
-                    let copied_uuid = copied.uuid.clone();
-                    self.repo
-                        .upsert_folders(&target.scope, std::slice::from_ref(&copied))
-                        .await?;
-                    pending.push((
-                        child.uuid,
-                        copied_uuid,
-                        join_remote_path(&destination_dir, &child.plain_name),
-                    ));
-                }
-                for file in self
-                    .repo
-                    .list_child_files(&target.scope, &source_uuid)
-                    .await?
-                {
-                    remote_changed = true;
-                    self.copy_file_to_path_locked(
-                        &target,
-                        &file,
-                        &join_remote_path(&destination_dir, &file.full_name()),
-                    )
-                    .await?;
-                }
-            }
-            Ok(())
-        }
-        .await;
-
-        if result.is_err() && remote_changed {
-            drop(scope_lock);
-            if let Err(error) = self
-                .sync_service
-                .sync_scope(
-                    target.drive_client.as_ref(),
-                    &target.scope,
-                    &target.root_uuid,
-                    target.workspace_id.as_deref(),
-                )
-                .await
-            {
-                warn!(scope = %target.scope, error = %error, "Failed reconciling metadata after a partial copy");
-            }
-        }
-        result
-    }
-}
-
-fn join_remote_path(parent: &str, name: &str) -> String {
-    format!("{}/{}", parent.trim_end_matches('/'), name)
 }
 
 #[cfg(test)]

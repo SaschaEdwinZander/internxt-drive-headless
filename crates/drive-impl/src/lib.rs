@@ -1,6 +1,9 @@
 pub mod auth_service_impl;
 pub mod backup_service_impl;
+pub mod coordinated_sync_service;
 pub mod credentials_file_service_impl;
+mod drive_copy_ops;
+mod drive_move_ops;
 pub mod drive_service_impl;
 pub mod mount_service_impl;
 mod scope_target_resolver;
@@ -10,6 +13,7 @@ pub mod workspace_service_impl;
 
 pub use auth_service_impl::AuthServiceImpl;
 pub use backup_service_impl::BackupServiceImpl;
+pub use coordinated_sync_service::ProcessCoordinatedSyncService;
 pub use credentials_file_service_impl::CredentialsFileServiceImpl;
 pub use drive_service_impl::DriveServiceImpl;
 pub use mount_service_impl::MountServiceImpl;

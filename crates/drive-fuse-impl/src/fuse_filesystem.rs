@@ -4,7 +4,7 @@ use dashmap::DashMap;
 use drive_api::block_cache::BlockCache;
 use drive_api::domain_model::{MountContext, ScopeTarget, VirtualMountSubdir};
 use drive_api::metadata_repository::MetadataRepository;
-use drive_api::process_lock::{ProcessLockGuard, ProcessLockService, scope_operation_lock_name};
+use drive_api::process_lock::{ProcessLockGuard, ProcessLockService};
 use drive_api::write_staging::WriteStaging;
 use fuser::{
     BsdFileFlags, Errno, FileHandle, Filesystem, FopenFlags, Generation, INodeNo, LockOwner,
@@ -148,12 +148,10 @@ impl InternxtFsImpl {
         let Some(process_locks) = &self.process_locks else {
             return Ok(None);
         };
-        loop {
-            if let Some(guard) = process_locks.try_lock(&scope_operation_lock_name(scope))? {
-                return Ok(Some(guard));
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        let lock = process_locks.as_ref();
+        drive_api::process_lock::acquire_scope_operation_lock(lock, scope)
+            .await
+            .map(Some)
     }
 
     pub(crate) fn get_target(&self, scope: &str) -> Option<ScopeTarget> {

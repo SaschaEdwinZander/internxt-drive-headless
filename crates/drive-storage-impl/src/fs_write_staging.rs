@@ -1,14 +1,13 @@
 use crate::staging_quota_tracker::StagingQuota;
 use async_trait::async_trait;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use dashmap::DashMap;
-use drive_api::api_dto::{CreateFileDto, FileSyncDto};
+use drive_api::api_dto::FileSyncDto;
 use drive_api::app_error::{AppError, Result};
 use drive_api::block_cache::BlockCache;
-use drive_api::domain_model::{
-    FileRecord, ScopeTarget, StagedSnapshot, StagingStats, split_filename,
-};
+use drive_api::domain_model::{FileRecord, ScopeTarget, StagedSnapshot, StagingStats};
 use drive_api::metadata_repository::MetadataRepository;
+use drive_api::process_lock::ProcessLockService;
 use drive_api::write_staging::WriteStaging;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,27 +15,27 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, OwnedMutexGuard, Semaphore};
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
-struct StagedSession {
-    scope: String,
-    folder_uuid: String,
-    file_name: String,
-    existing_uuid: Option<String>,
-    existing_file_id: Option<String>,
-    existing_bucket: Option<String>,
-    base_version: Option<StagedFileVersion>,
-    temp_path: PathBuf,
-    file: Option<tokio::fs::File>,
+pub(crate) struct StagedSession {
+    pub(crate) scope: String,
+    pub(crate) folder_uuid: String,
+    pub(crate) file_name: String,
+    pub(crate) existing_uuid: Option<String>,
+    pub(crate) existing_file_id: Option<String>,
+    pub(crate) existing_bucket: Option<String>,
+    pub(crate) base_version: Option<StagedFileVersion>,
+    pub(crate) temp_path: PathBuf,
+    pub(crate) file: Option<tokio::fs::File>,
     hydrated: bool,
-    dirty: bool,
-    size: u64,
+    pub(crate) dirty: bool,
+    pub(crate) size: u64,
     reserved_bytes: u64,
-    mtime: SystemTime,
+    pub(crate) mtime: SystemTime,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct StagedFileVersion {
+pub(crate) struct StagedFileVersion {
     file_id: String,
     folder_uuid: String,
     full_name: String,
@@ -71,8 +70,9 @@ pub struct WriteStagingImpl {
     temp_dir: PathBuf,
     next_id: Arc<AtomicU64>,
     sessions: Arc<DashMap<u64, SessionEntry>>,
-    upload_sem: Arc<Semaphore>,
+    pub(crate) upload_sem: Arc<Semaphore>,
     quota: Arc<StagingQuota>,
+    pub(crate) process_locks: Option<Arc<dyn ProcessLockService>>,
 }
 
 fn cleanup_stale_staging_files(temp_dir: &Path) {
@@ -144,10 +144,16 @@ impl WriteStagingImpl {
             sessions: Arc::new(DashMap::new()),
             upload_sem: Arc::new(Semaphore::new(upload_concurrency.max(1))),
             quota: Arc::new(StagingQuota::new(max_staging_bytes)),
+            process_locks: None,
         })
     }
 
-    fn get_lock(&self, session_id: u64) -> Result<Arc<Mutex<StagedSession>>> {
+    pub fn with_process_locks(mut self, process_locks: Arc<dyn ProcessLockService>) -> Self {
+        self.process_locks = Some(process_locks);
+        self
+    }
+
+    pub(crate) fn get_lock(&self, session_id: u64) -> Result<Arc<Mutex<StagedSession>>> {
         self.sessions
             .get(&session_id)
             .map(|e| e.lock.clone())
@@ -543,155 +549,8 @@ impl WriteStaging for WriteStagingImpl {
         repo: &dyn MetadataRepository,
         read_cache: &dyn BlockCache,
     ) -> Result<Option<FileSyncDto>> {
-        let lock = self.get_lock(session_id)?;
-        let mut s = lock.lock().await;
-        if !s.dirty {
-            return Ok(None);
-        }
-        if target.read_only {
-            return Err(AppError::InvalidPath("Scope is read-only".into()));
-        }
-
-        if let Some(existing_uuid) = &s.existing_uuid {
-            let current = repo.get_file(&s.scope, existing_uuid).await?;
-            if current.as_ref().map(StagedFileVersion::from) != s.base_version {
-                return Err(AppError::Api {
-                    status: 409,
-                    message: "File changed after this write was opened; refresh and retry".into(),
-                });
-            }
-        } else if repo
-            .find_child_file(&s.scope, &s.folder_uuid, &s.file_name)
-            .await?
-            .is_some()
-            || repo
-                .find_child_folder(&s.scope, &s.folder_uuid, &s.file_name)
-                .await?
-                .is_some()
-        {
-            return Err(AppError::Api {
-                status: 409,
-                message: "A file with this name was created after this write was opened".into(),
-            });
-        }
-
-        if let Some(ref mut f) = s.file {
-            f.flush().await?;
-        }
-
-        let _permit = self
-            .upload_sem
-            .acquire()
+        self.commit_staged(session_id, target, repo, read_cache)
             .await
-            .map_err(|e| AppError::Bridge(format!("Upload semaphore closed: {e}")))?;
-
-        let meta = tokio::fs::metadata(&s.temp_path).await?;
-        let current_size = meta.len();
-
-        if let Ok(limits) = target.drive_client.get_file_limits().await
-            && let Some(max_size) = limits.max_upload_file_size
-            && current_size > max_size
-        {
-            return Err(AppError::Api {
-                status: 402,
-                message: format!(
-                    "File size ({current_size} bytes) exceeds plan max_upload_file_size ({max_size} bytes)"
-                ),
-            });
-        }
-
-        let mtime_dt: DateTime<Utc> = s.mtime.into();
-        let mtime_iso = mtime_dt.to_rfc3339_opts(SecondsFormat::Millis, true);
-
-        let uploaded_file_id = if current_size > 0 {
-            let fid = target
-                .bridge_client
-                .upload_from_file(
-                    &target.bridge_creds,
-                    &target.mnemonic,
-                    &target.bucket,
-                    &s.temp_path,
-                )
-                .await?;
-            Some(fid)
-        } else {
-            None
-        };
-
-        let saved_dto = if let Some(existing_uuid) = s.existing_uuid.clone() {
-            let old_file_id = s.existing_file_id.clone();
-            let old_bucket = s
-                .existing_bucket
-                .clone()
-                .unwrap_or_else(|| target.bucket.clone());
-
-            let dto = target
-                .drive_client
-                .override_file(
-                    &existing_uuid,
-                    uploaded_file_id.as_deref(),
-                    current_size,
-                    Some(&mtime_iso),
-                )
-                .await?;
-
-            repo.upsert_files(&target.scope, std::slice::from_ref(&dto))
-                .await?;
-
-            if let Some(old_fid) = old_file_id
-                && !old_fid.is_empty()
-            {
-                read_cache.invalidate_file(&old_fid);
-                if let Err(e) = target
-                    .drive_client
-                    .delete_file_content(&old_bucket, &old_fid)
-                    .await
-                {
-                    warn!(old_fid, error = %e, "Failed deleting superseded bucket object (non-fatal)");
-                }
-            }
-
-            s.existing_file_id = dto.file_id.clone();
-            s.existing_bucket = Some(dto.bucket.clone());
-            s.size = dto.size;
-            s.dirty = false;
-            s.base_version = repo
-                .get_file(&s.scope, &dto.uuid)
-                .await?
-                .as_ref()
-                .map(StagedFileVersion::from);
-            dto
-        } else {
-            let (plain_name, ext) = split_filename(&s.file_name);
-            let create_dto = CreateFileDto {
-                bucket: target.bucket.clone(),
-                file_id: uploaded_file_id,
-                encrypt_version: "03-aes".to_string(),
-                folder_uuid: s.folder_uuid.clone(),
-                size: current_size,
-                plain_name,
-                r#type: if ext.is_empty() { None } else { Some(ext) },
-                modification_time: Some(mtime_iso),
-            };
-            let dto = target.drive_client.create_file(&create_dto).await?;
-            repo.upsert_files(&target.scope, std::slice::from_ref(&dto))
-                .await?;
-
-            s.existing_uuid = Some(dto.uuid.clone());
-            s.existing_file_id = dto.file_id.clone();
-            s.existing_bucket = Some(dto.bucket.clone());
-            s.size = dto.size;
-            s.dirty = false;
-            s.base_version = repo
-                .get_file(&s.scope, &dto.uuid)
-                .await?
-                .as_ref()
-                .map(StagedFileVersion::from);
-            dto
-        };
-
-        debug!(uuid = %saved_dto.uuid, size = saved_dto.size, "Committed staged file");
-        Ok(Some(saved_dto))
     }
 
     async fn close_session(&self, session_id: u64) {
