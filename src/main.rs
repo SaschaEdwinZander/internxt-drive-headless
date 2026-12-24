@@ -1,3 +1,4 @@
+mod adapter_session;
 mod app_wiring;
 mod cli_args;
 mod commands;

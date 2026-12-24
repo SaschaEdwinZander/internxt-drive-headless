@@ -714,6 +714,28 @@ mod tests {
 
     #[async_trait]
     impl DriveService for StubDrive {
+        async fn move_path(
+            &self,
+            _: &StoredCredentials,
+            _: &dyn DriveClient,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<()> {
+            unreachable!()
+        }
+        async fn copy_path(
+            &self,
+            _: &StoredCredentials,
+            _: &dyn DriveClient,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<()> {
+            unreachable!()
+        }
         async fn status(
             &self,
             creds: &StoredCredentials,

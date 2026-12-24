@@ -14,6 +14,7 @@ services:
       - label=disable
     environment:
       CREDS_FILE: /root/.config/internxt-drive-headless/creds.json
+      INTERNXT_SHARED_VOLUME: "1"
       MOUNTPOINT: /root/internxt
       ALLOW_OTHER: ${ALLOW_OTHER:-true}
       AUTO_UNMOUNT: ${AUTO_UNMOUNT:-true}
@@ -38,6 +39,31 @@ services:
           propagation: rshared
       - drive-data:/root/.local/share/internxt-drive-headless
       - drive-cache:/root/.cache/internxt-drive-headless
+
+  internxt-drive-webdav:
+    image: ${INTERNXT_DRIVE_HEADLESS_IMAGE:-ghcr.io/saschaedwinzander/internxt-drive-headless}:${INTERNXT_DRIVE_HEADLESS_TAG:-latest}
+    pull_policy: ${INTERNXT_DRIVE_HEADLESS_PULL_POLICY:-missing}
+    profiles: ["webdav"]
+    restart: unless-stopped
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOME: /var/lib/internxt-drive-headless
+      CREDS_FILE: /var/lib/internxt-drive-headless/.config/internxt-drive-headless/creds.json
+      INTERNXT_SHARED_VOLUME: "1"
+      WEBDAV_BIND: 0.0.0.0:3005
+      WEBDAV_USERNAME: ${WEBDAV_USERNAME:-drive}
+      WEBDAV_PASSWORD: ${WEBDAV_PASSWORD:-}
+      WEBDAV_ENABLE_WRITING: ${WEBDAV_ENABLE_WRITING:-false}
+      WORKSPACE: ${WORKSPACE:-}
+    ports:
+      - "127.0.0.1:${WEBDAV_PORT:-3005}:3005"
+    volumes:
+      - ${INTERNXT_CREDS_FILE:-${HOME}/.config/internxt-drive-headless/creds.json}:/var/lib/internxt-drive-headless/.config/internxt-drive-headless/creds.json:ro
+      - drive-data:/var/lib/internxt-drive-headless/.local/share/internxt-drive-headless
+      - webdav-cache:/var/lib/internxt-drive-headless/.cache/internxt-drive-headless
+    command: ["webdav"]
 
   internxt-drive-mcp:
     image: ${INTERNXT_DRIVE_HEADLESS_IMAGE:-ghcr.io/saschaedwinzander/internxt-drive-headless}:${INTERNXT_DRIVE_HEADLESS_TAG:-latest}
@@ -79,6 +105,7 @@ services:
     command: ["mcp"]
 
 volumes:
+  webdav-cache:
   drive-data:
   drive-cache:
   mcp-data:

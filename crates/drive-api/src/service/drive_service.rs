@@ -98,4 +98,24 @@ pub trait DriveService: Send + Sync {
         remote_path: &str,
         workspace: Option<&str>,
     ) -> Result<TrashedItemKind>;
+
+    async fn move_path(
+        &self,
+        creds: &StoredCredentials,
+        client: &dyn DriveClient,
+        source_path: &str,
+        destination_path: &str,
+        workspace: Option<&str>,
+        overwrite: bool,
+    ) -> Result<()>;
+
+    async fn copy_path(
+        &self,
+        creds: &StoredCredentials,
+        client: &dyn DriveClient,
+        source_path: &str,
+        destination_path: &str,
+        workspace: Option<&str>,
+        overwrite: bool,
+    ) -> Result<()>;
 }

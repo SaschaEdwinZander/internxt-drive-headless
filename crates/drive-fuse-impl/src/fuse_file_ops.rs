@@ -26,6 +26,10 @@ impl InternxtFsImpl {
         let target = self
             .get_target(scope)
             .ok_or_else(|| self.log_missing_target(ctx.clone()))?;
+        let _scope_lock = self
+            .acquire_scope_operation_lock(scope)
+            .await
+            .map_err(|error| self.map_app_error(ctx.clone(), error))?;
         match self
             .temp_write
             .commit(
@@ -61,6 +65,15 @@ impl InternxtFsImpl {
         fh: Option<u64>,
     ) -> std::result::Result<FileAttr, i32> {
         let node = self.inodes.get(ino).ok_or(libc::ENOENT)?;
+        let _scope_lock = if let NodeKind::DriveFile { scope, .. } = &node {
+            self.acquire_scope_operation_lock(scope)
+                .await
+                .map_err(|error| {
+                    self.map_app_error(FuseOpContext::new("setattr").ino(ino).scope(scope), error)
+                })?
+        } else {
+            None
+        };
 
         if let Some(new_size) = size {
             let mut handled = false;
@@ -315,6 +328,18 @@ impl InternxtFsImpl {
                     .scope(&scope),
             )
         })?;
+        let _scope_lock = self
+            .acquire_scope_operation_lock(&scope)
+            .await
+            .map_err(|error| {
+                self.map_app_error(
+                    FuseOpContext::new("unlink")
+                        .ino(parent)
+                        .name(name_str)
+                        .scope(&scope),
+                    error,
+                )
+            })?;
         let file = match self
             .repo
             .find_child_file(&scope, &parent_uuid, name_str)
@@ -419,6 +444,18 @@ impl InternxtFsImpl {
                     .scope(&src_scope),
             )
         })?;
+        let _scope_lock = self
+            .acquire_scope_operation_lock(&src_scope)
+            .await
+            .map_err(|error| {
+                self.map_app_error(
+                    FuseOpContext::new("rename")
+                        .ino(parent)
+                        .name(src_name)
+                        .scope(&src_scope),
+                    error,
+                )
+            })?;
 
         let dst_existing_folder = self
             .repo
@@ -1077,6 +1114,7 @@ impl InternxtFsImpl {
         } else {
             rec.bucket.as_str()
         };
+        let cache_version = format!("{}:{}", rec.updated_at, rec.size);
         self.read_cache
             .read_range(
                 target.bridge_client.clone(),
@@ -1084,6 +1122,7 @@ impl InternxtFsImpl {
                 &target.mnemonic,
                 bucket,
                 &rec.file_id,
+                &cache_version,
                 rec.size as u64,
                 off,
                 size as usize,

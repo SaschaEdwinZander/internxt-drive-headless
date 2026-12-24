@@ -69,6 +69,60 @@ impl MetadataRepositoryImpl {
 
 #[async_trait]
 impl MetadataRepository for MetadataRepositoryImpl {
+    async fn bind_account(&self, user_id: &str, personal_root_uuid: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        let inserted = sqlx::query(
+            r#"
+            INSERT INTO drive_index_identity (singleton, user_id, personal_root_uuid)
+            VALUES (1, ?, ?)
+            ON CONFLICT(singleton) DO NOTHING
+            "#,
+        )
+        .bind(user_id)
+        .bind(personal_root_uuid)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?
+        .rows_affected()
+            == 1;
+
+        if inserted {
+            let record_count: i64 = sqlx::query_scalar(
+                "SELECT (SELECT COUNT(*) FROM drive_folder) + (SELECT COUNT(*) FROM drive_file)",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            if record_count > 0 {
+                let existing_root: Option<String> = sqlx::query_scalar(
+                    "SELECT uuid FROM drive_folder WHERE scope = 'personal' AND parent_uuid IS NULL LIMIT 1",
+                )
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_err)?;
+                if existing_root.as_deref() != Some(personal_root_uuid) {
+                    return Err(AppError::Auth(
+                        "Metadata index contains unbound data that cannot be verified for this account".into(),
+                    ));
+                }
+            }
+        }
+
+        let bound_user_id: String =
+            sqlx::query_scalar("SELECT user_id FROM drive_index_identity WHERE singleton = 1")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_err)?;
+        if bound_user_id != user_id {
+            return Err(AppError::Auth(
+                "Metadata index is already bound to a different account".into(),
+            ));
+        }
+
+        tx.commit().await.map_err(db_err)?;
+        Ok(())
+    }
+
     async fn seed_root(&self, scope: &str, root_uuid: &str, name: &str) -> Result<()> {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         sqlx::query(
@@ -474,6 +528,61 @@ mod tests {
     use drive_api::api_dto::DriveItemStatus;
     use drive_api::domain_model::SCOPE_PERSONAL;
     use drive_api::drive_path::resolve_parent_and_name;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn binds_index_to_account_and_rejects_another_account() {
+        let temp = TempDir::new().unwrap();
+        let repo = MetadataRepositoryImpl::open(&temp.path().join("drive.db"))
+            .await
+            .unwrap();
+
+        repo.bind_account("user-a", "root-a").await.unwrap();
+        repo.bind_account("user-a", "root-a").await.unwrap();
+        assert!(repo.bind_account("user-b", "root-b").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn legacy_index_binding_requires_matching_personal_root() {
+        let temp = TempDir::new().unwrap();
+        let repo = MetadataRepositoryImpl::open(&temp.path().join("drive.db"))
+            .await
+            .unwrap();
+        repo.seed_root(SCOPE_PERSONAL, "legacy-root", "Root")
+            .await
+            .unwrap();
+
+        repo.bind_account("user-a", "legacy-root").await.unwrap();
+        assert!(repo.bind_account("user-b", "other-root").await.is_err());
+
+        let unverified = MetadataRepositoryImpl::open(&temp.path().join("other.db"))
+            .await
+            .unwrap();
+        unverified
+            .seed_root(SCOPE_PERSONAL, "legacy-root", "Root")
+            .await
+            .unwrap();
+        assert!(
+            unverified
+                .bind_account("user-b", "other-root")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_account_binding_has_a_single_winner() {
+        let temp = TempDir::new().unwrap();
+        let db_path = temp.path().join("drive.db");
+        let first = MetadataRepositoryImpl::open(&db_path).await.unwrap();
+        let second = MetadataRepositoryImpl::open(&db_path).await.unwrap();
+
+        let (first_result, second_result) = tokio::join!(
+            first.bind_account("user-a", "root-a"),
+            second.bind_account("user-b", "root-b")
+        );
+        assert_ne!(first_result.is_ok(), second_result.is_ok());
+    }
 
     #[tokio::test]
     async fn seeds_and_resolves_folders_and_files() {

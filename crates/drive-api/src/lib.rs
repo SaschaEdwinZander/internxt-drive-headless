@@ -9,6 +9,7 @@ pub mod drive_client;
 pub mod drive_path;
 pub mod jwt_token;
 pub mod metadata_repository;
+pub mod process_lock;
 pub mod service;
 pub mod storage_bridge;
 pub mod stored_credentials;

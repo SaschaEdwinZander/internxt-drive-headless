@@ -10,7 +10,7 @@
 [![Repo CVEs (fixable)](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/SaschaEdwinZander/internxt-drive-headless/badges/trivy-fs-fixable.json)](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/security.yml)
 [![Container CVEs (fixable)](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/SaschaEdwinZander/internxt-drive-headless/badges/trivy-image-fixable.json)](https://github.com/SaschaEdwinZander/internxt-drive-headless/actions/workflows/security.yml)
 
-Headless Rust client for Internxt Drive — featuring a native Linux FUSE mount, detached background daemon mode, full CLI for Drive, Workspaces, Backups, and Trash, and a built-in MCP (Model Context Protocol) server.
+Headless Rust client for Internxt Drive — featuring a native Linux FUSE mount, detached background daemon mode, full CLI for Drive, Workspaces, Backups, and Trash, and built-in WebDAV and MCP (Model Context Protocol) servers.
 
 > **Disclaimer:** `internxt-drive-headless` is an independent, unofficial open-source project. It is not affiliated with, endorsed by, or officially supported by Internxt. "Internxt" and "Internxt Drive" are trademarks of their respective owners.
 
@@ -23,7 +23,7 @@ Headless Rust client for Internxt Drive — featuring a native Linux FUSE mount,
 **Non-Goals:**
 - No graphical desktop UI or tray icon
 - No Windows or macOS support (Linux FUSE only)
-- No bidirectional desktop sync engine (files are accessed on-demand via FUSE or transferred explicitly via CLI/MCP)
+- No bidirectional desktop sync engine (files are accessed on demand via FUSE or WebDAV, or transferred explicitly via CLI/MCP)
 
 > **Project status:** This is an independent hobby project maintained in spare time on a best-effort basis — responses to issues and PRs may take time, and there is no support SLA. It interacts with Internxt's unofficial client API, which may change upstream at any time. See [SECURITY.md](./SECURITY.md) for security details and [SPEC.md](./SPEC.md) for protocol documentation.
 
@@ -36,6 +36,7 @@ Headless Rust client for Internxt Drive — featuring a native Linux FUSE mount,
 - **Automatic Token Refresh & Periodic Sync** – refreshes session tokens before expiry and keeps a local SQLite metadata index in sync.
 - **Zero-Knowledge Encryption** – end-to-end encryption/decryption compatible with Internxt (`AES-256-CTR`, `AES-256-GCM`, legacy OpenSSL KDFs, BIP39 mnemonic, shard hashes).
 - **Flexible `--credentials-file` Mode** – unattended login/re-login supporting embedded-secret JSON (Format A), separated-secret JSON (Format B), and plaintext JSON for `systemd-creds` / Docker Secrets (Format C), with atomic `0600` credential writes.
+- **[WebDAV Server](#webdav-server) (`webdav`)** – serves your Drive or one workspace without a FUSE mount, read-only by default.
 - **Built-in MCP Server (`mcp`)** – read-only by default, supporting local `stdio` and authenticated `http` transports for AI assistants.
 - **Complete CLI** – `ls`, `get`, `put`, `mkdir`, `rm`, `sync`, `status`, `workspaces`, `backups`, `trash`.
 - **Virtual Mount Directories** – exposes `Workspaces/`, `Backups/` (read-only), and `.Trash/` alongside your personal Drive root.
@@ -44,7 +45,7 @@ Headless Rust client for Internxt Drive — featuring a native Linux FUSE mount,
 
 ## Prerequisites
 
-- **Linux** with FUSE support (`fusermount3` / `fuse3` package at runtime for `mount`)
+- **Linux** (only `mount` requires FUSE support and `fusermount3` at runtime)
 - **For building from source:**
   - Rust toolchain **1.94+** (`cargo`, `rustc`, Rust Edition 2024)
   - C compiler (`gcc` / `cc`, for bundled `sqlite3`)
@@ -380,6 +381,29 @@ kill "$(cat ~/.local/share/internxt-drive-headless/mount.pid)"
 
 ---
 
+## WebDAV Server
+
+After [signing in](#authentication), run `internxt-drive-headless webdav` to serve your personal Drive at `http://127.0.0.1:3005/`. By default, **any local user can read your files**. To require HTTP Basic authentication, choose a separate WebDAV password, store it in a file readable only by you (`0600`), and start the server with:
+
+```bash
+internxt-drive-headless webdav --username drive \
+  --password-file ~/.config/internxt-drive-headless/webdav-password
+```
+
+Connect your WebDAV client to the URL above or list the root directory from another terminal (curl prompts for the WebDAV password):
+
+```bash
+curl --user drive -X PROPFIND -H 'Depth: 1' http://127.0.0.1:3005/
+```
+
+- `--workspace <ID|NAME>` serves one workspace instead of your personal Drive.
+- `--enable-writing` (`WEBDAV_ENABLE_WRITING=true`) allows uploads, overwrites and other changes. Deleting an item moves it to Trash.
+- `--bind` (`WEBDAV_BIND`) sets the listening address and port. Outside loopback, supply both `--username` (`WEBDAV_USERNAME`) and a password. `--password-file` (`WEBDAV_PASSWORD_FILE`) takes precedence over `WEBDAV_PASSWORD`.
+
+**Remote access:** Basic authentication does not encrypt traffic. Use a TLS reverse proxy and prevent direct access to the HTTP listener. Use `--no-auth` (`WEBDAV_NO_AUTH=true`) only if a trusted proxy authenticates clients, and omit all WebDAV credentials in that case.
+
+---
+
 ## MCP Server
 
 `internxt-drive-headless mcp` exposes your Internxt Drive to AI assistants via the Model Context Protocol. It is **read-only by default** (`--enable-writing` enables write tools; `--allow-destructive` additionally enables permanent Trash deletion).
@@ -430,7 +454,7 @@ By default, `docker-compose.yml` runs `internxt-drive-mcp` with `MCP_TRANSPORT=h
 
 ## CLI Quick Reference
 
-All non-`mount` commands are short-lived: they sync metadata as needed, execute the action, and exit.
+Unlike `mount`, `webdav` and `mcp`, the commands below sync metadata as needed, execute the action and exit.
 
 ```bash
 # Account status & storage usage
@@ -511,17 +535,20 @@ fuse_debug_io = false
 - `RUST_LOG` (default: `info`, e.g., `RUST_LOG=debug` or `RUST_LOG=info,internxt_drive_headless::fuse::io=debug`)
 - `INTERNXT_DRIVE_HEADLESS_CREDENTIALS_SECRET_FILE`, `INTERNXT_DRIVE_HEADLESS_CREDENTIALS_SECRET` (external secret for Format B credentials files)
 - `NEW_DRIVE_URL`, `BRIDGE_URL`, `INTERNXT_DESKTOP_HEADER_KEY`, `APP_CRYPTO_SECRET` / `CRYPTO_KEY`, `NEW_CRYPTO_KEY`
+- [WebDAV](#webdav-server): `WEBDAV_BIND`, `WEBDAV_USERNAME`, `WEBDAV_PASSWORD_FILE`, `WEBDAV_PASSWORD`, `WEBDAV_NO_AUTH`, `WEBDAV_ENABLE_WRITING`
 - `MCP_TRANSPORT`, `MCP_BIND`, `MCP_AUTH_TOKEN`, `MCP_NO_AUTH`, `MCP_ALLOWED_HOSTS`, `MCP_ENABLE_WRITING`, `MCP_ALLOW_DESTRUCTIVE`, `MCP_MAX_READ_BYTES`, `MCP_NO_SYNC`, `WORKSPACE`
 
 ---
 
 ## Systemd Service
 
-Ready-to-use unit files for both the FUSE mount and the HTTP MCP server are provided under [`systemd/`](./systemd) (for manual/source installations) and installed automatically by the `.deb`/`.rpm` packages:
+The [`systemd/`](./systemd) directory provides units for manual/source installations. The `.deb`/`.rpm` packages install system services for FUSE and MCP only.
 
 - [`systemd/internxt-drive-headless-mount.service`](./systemd/internxt-drive-headless-mount.service) – Mount user service (`systemctl --user`, recommended for manual installs)
 - [`systemd/internxt-drive-headless-mount@.service`](./systemd/internxt-drive-headless-mount@.service) – Mount system-wide template unit (`systemctl enable --now internxt-drive-headless-mount@<user>.service`)
 - [`systemd/mount.env.example`](./systemd/mount.env.example) – Optional mount environment config (`MOUNTPOINT`, `GLOBAL_ARGS`, `MOUNT_ARGS`, `RUST_LOG`)
+- [`systemd/internxt-drive-headless-webdav.service`](./systemd/internxt-drive-headless-webdav.service) – WebDAV user service (`systemctl --user`)
+- [`systemd/webdav.env.example`](./systemd/webdav.env.example) – WebDAV user service settings (`webdav.env`)
 - [`systemd/internxt-drive-headless-mcp.service`](./systemd/internxt-drive-headless-mcp.service) – HTTP MCP server user service (`systemctl --user`)
 - [`systemd/internxt-drive-headless-mcp@.service`](./systemd/internxt-drive-headless-mcp@.service) – HTTP MCP server system-wide template unit (`systemctl enable --now internxt-drive-headless-mcp@<user>.service`)
 - [`systemd/mcp.env.example`](./systemd/mcp.env.example) – MCP environment config (`MCP_AUTH_TOKEN`, `MCP_BIND`, `MCP_ALLOWED_HOSTS`, `MCP_ENABLE_WRITING`, `MCP_ALLOW_DESTRUCTIVE`, `MCP_MAX_READ_BYTES`, `MCP_NO_SYNC`, `WORKSPACE`, `GLOBAL_ARGS`, `MCP_ARGS`, `RUST_LOG`)
@@ -578,6 +605,19 @@ systemctl --user status internxt-drive-headless-mount.service internxt-drive-hea
 journalctl --user -u internxt-drive-headless-mount.service -u internxt-drive-headless-mcp.service -f
 ```
 
+### WebDAV User Service (Manual / Source Install)
+
+Install the binary in `~/.local/bin` and sign in as the service user, or set `GLOBAL_ARGS` in `webdav.env` to use an Internxt credentials file. For Basic authentication, uncomment both WebDAV credential settings and enter the absolute path to your [WebDAV password file](#webdav-server).
+
+```bash
+install -Dm644 systemd/internxt-drive-headless-webdav.service ~/.config/systemd/user/internxt-drive-headless-webdav.service
+install -Dm600 systemd/webdav.env.example ~/.config/internxt-drive-headless/webdav.env
+"$EDITOR" ~/.config/internxt-drive-headless/webdav.env
+systemctl --user daemon-reload
+systemctl --user enable --now internxt-drive-headless-webdav.service
+journalctl --user -u internxt-drive-headless-webdav.service -f
+```
+
 ### System-Wide Template Services (Manual Install Without Linger)
 
 ```bash
@@ -598,25 +638,47 @@ sudo systemctl enable --now "internxt-drive-headless-mcp@${USER}.service"
 
 Compose files are split into runtime and local build:
 
-- [`docker-compose.yml`](./docker-compose.yml) – runtime setup for FUSE mount (`internxt-drive-headless`) and optional HTTP MCP server (`internxt-drive-mcp`, profile `mcp`)
+- [`docker-compose.yml`](./docker-compose.yml) – FUSE mount (`internxt-drive-headless`), WebDAV (`internxt-drive-webdav`, profile `webdav`) and HTTP MCP (`internxt-drive-mcp`, profile `mcp`)
 - [`docker-compose.build.yml`](./docker-compose.build.yml) – local image build from [`Dockerfile`](./Dockerfile)
 - [`.env.example`](./.env.example) / [`.env.build.example`](./.env.build.example) – environment templates
+
+### WebDAV Configuration
+
+Copy the appropriate environment template below to `.env` and restrict it to mode `0600`. Set `INTERNXT_CREDS_FILE` to the Internxt credentials file. For WebDAV, configure these additional settings in `.env`:
+
+| Variable | Description |
+|---|---|
+| `WEBDAV_PASSWORD` | **Required for WebDAV.** Choose a strong password separate from your Internxt password. |
+| `WEBDAV_USERNAME` | Basic authentication username (default: `drive`). |
+| `WEBDAV_PORT` | Host port on loopback (default: `3005`, URL `http://127.0.0.1:3005/`). |
+| `WEBDAV_ENABLE_WRITING` | Defaults to `false`. Set to `true` to allow changes, including moves to Trash. |
+
+The WebDAV container runs as UID `10001`. Grant that UID read access to the imported `INTERNXT_CREDS_FILE` without making it world-readable. **Upgrading an existing data volume?** Start the updated `internxt-drive-headless` mount service once to migrate it before starting WebDAV. Alternatively, stop all containers using the volume and recursively assign the volume and its contents to UID/GID `10001:10001`.
 
 ### Option A: Pull Prebuilt Image from GHCR
 
 ```bash
 cp .env.example .env
-# Adjust INTERNXT_CREDS_FILE and INTERNXT_MOUNTPOINT in .env
-docker compose up -d
+chmod 0600 .env
+# Edit .env first. Set INTERNXT_MOUNTPOINT if using FUSE. Choose one:
+# FUSE only
+docker compose up -d internxt-drive-headless
+# WebDAV only (no FUSE device or mount required)
+docker compose --profile webdav up -d internxt-drive-webdav
+# Both
+docker compose --profile webdav up -d internxt-drive-headless internxt-drive-webdav
 # Optional: also start the HTTP MCP server (requires MCP_AUTH_TOKEN in .env)
-docker compose --profile mcp up -d
+docker compose --profile mcp up -d internxt-drive-mcp
 ```
 
 ### Option B: Build and Start Locally
 
 ```bash
 cp .env.build.example .env
-podman compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+chmod 0600 .env
+# Edit .env as above, then build and start the desired service(s):
+podman compose -f docker-compose.yml -f docker-compose.build.yml up -d --build internxt-drive-headless
+podman compose -f docker-compose.yml -f docker-compose.build.yml --profile webdav up -d --build internxt-drive-webdav
 ```
 
 ---
@@ -641,6 +703,8 @@ podman compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ---
 
 ## Development & Tests
+
+`cargo test --locked -p drive-webdav-impl` also exercises `rclone lsd`, `copy` and `sync` from an isolated local WebDAV server when rclone is installed. For a real Linux FUSE mount against a simulated Drive backend, run `cargo build --locked && python3 tests/adapter_smoke.py`. This requires `/dev/fuse` and `fusermount3`. It checks WebDAV restart, periodic sync takeover and account isolation without using your account.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md), [SPEC.md](./SPEC.md), and [SECURITY.md](./SECURITY.md).
 
