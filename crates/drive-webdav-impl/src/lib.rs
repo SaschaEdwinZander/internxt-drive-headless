@@ -1,6 +1,10 @@
 mod fs;
+mod metadata;
+mod path;
+mod reader;
 #[cfg(test)]
 mod tests;
+mod upload;
 
 use axum::body::Body;
 use axum::{
@@ -15,20 +19,20 @@ use drive_api::{
     block_cache::BlockCache, domain_model::ScopeTarget, metadata_repository::MetadataRepository,
 };
 use drive_api::{
-    drive_client::DriveClient, process_lock::ProcessLockService, service::DriveService,
-    stored_credentials::StoredCredentials, write_staging::WriteStaging,
+    drive_client::DriveClient, service::DriveService, stored_credentials::StoredCredentials,
+    write_staging::WriteStaging,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
+use tokio::sync::RwLock;
 
 pub struct WriteContext {
     pub service: Arc<dyn DriveService>,
-    pub credentials: StoredCredentials,
+    pub credentials: Arc<RwLock<StoredCredentials>>,
     pub client: Arc<dyn DriveClient>,
     pub staging: Arc<dyn WriteStaging>,
-    pub locks: Arc<dyn ProcessLockService>,
 }
 
 #[derive(Clone)]
@@ -106,8 +110,10 @@ pub fn router(fs: DriveFs, auth: Option<(String, String)>) -> Router {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
                 };
                 parts.headers.remove(header::CONTENT_LENGTH);
-                let xml = String::from_utf8_lossy(&xml)
-                    .replace("HTTP/1.1 200 OK", "HTTP/1.1 403 Forbidden");
+                let xml = String::from_utf8_lossy(&xml).replace(
+                    "<D:status>HTTP/1.1 200 OK</D:status>",
+                    "<D:status>HTTP/1.1 403 Forbidden</D:status>",
+                );
                 return axum::response::Response::from_parts(parts, Body::from(xml));
             }
             if options && !writable && response.status().is_success() {
