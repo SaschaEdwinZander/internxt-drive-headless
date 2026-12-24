@@ -43,9 +43,15 @@ services:
   internxt-drive-webdav:
     image: ${INTERNXT_DRIVE_HEADLESS_IMAGE:-ghcr.io/saschaedwinzander/internxt-drive-headless}:${INTERNXT_DRIVE_HEADLESS_TAG:-latest}
     pull_policy: ${INTERNXT_DRIVE_HEADLESS_PULL_POLICY:-missing}
+    container_name: internxt-drive-webdav
     profiles: ["webdav"]
     restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
     user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -55,8 +61,11 @@ services:
       WEBDAV_BIND: 0.0.0.0:3005
       WEBDAV_USERNAME: ${WEBDAV_USERNAME:-drive}
       WEBDAV_PASSWORD: ${WEBDAV_PASSWORD:-}
+      WEBDAV_PASSWORD_FILE: ${WEBDAV_PASSWORD_FILE:-}
+      WEBDAV_NO_AUTH: ${WEBDAV_NO_AUTH:-false}
       WEBDAV_ENABLE_WRITING: ${WEBDAV_ENABLE_WRITING:-false}
       WORKSPACE: ${WORKSPACE:-}
+      RUST_LOG: ${RUST_LOG:-info}
     ports:
       - "127.0.0.1:${WEBDAV_PORT:-3005}:3005"
     volumes:
