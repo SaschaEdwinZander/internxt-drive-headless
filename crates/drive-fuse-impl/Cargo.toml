@@ -10,7 +10,7 @@ description = "Linux FUSE filesystem implementation for internxt-drive-headless"
 
 [dependencies]
 drive-api = { path = "../drive-api" }
-fuser = { version = "0.17", default-features = false }
+fuser = { version = "0.23", default-features = false }
 tokio = { version = "1", features = ["rt", "sync"] }
 dashmap = "6"
 chrono = { version = "0.4", features = ["serde"] }
