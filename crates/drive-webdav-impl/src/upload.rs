@@ -1,14 +1,13 @@
-use super::{Node, fs_error, write_path};
 use crate::DriveFs;
+use crate::metadata::Node;
+use crate::path::{fs_error, write_path};
 use bytes::{Buf, Bytes};
 use dav_server::davpath::DavPath;
 use dav_server::fs::{DavFile, DavMetaData, FsError, FsFuture, FsResult, OpenOptions};
 use drive_api::domain_model::FileRecord;
-use drive_api::process_lock::scope_operation_lock_name;
 use std::fmt;
 use std::future::ready;
 use std::io::SeekFrom;
-use std::time::Duration;
 use tokio::runtime::Handle;
 
 async fn destination(fs: &DriveFs, path: &str) -> FsResult<(String, Option<FileRecord>)> {
@@ -35,7 +34,7 @@ async fn destination(fs: &DriveFs, path: &str) -> FsResult<(String, Option<FileR
     Ok((parent.uuid, file))
 }
 
-pub(super) async fn open(
+pub(crate) async fn open(
     fs: &DriveFs,
     path: &DavPath,
     options: OpenOptions,
@@ -111,13 +110,6 @@ impl Upload {
             return Err(FsError::GeneralFailure);
         }
         let ctx = self.fs.write_context()?;
-        let name = scope_operation_lock_name(&self.fs.target.scope);
-        let _guard = loop {
-            if let Some(guard) = ctx.locks.try_lock(&name).map_err(fs_error)? {
-                break guard;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
         let (parent, file) = destination(&self.fs, &self.path).await?;
         if parent != self.parent || file.and_then(|f| Node::File(f).etag()) != self.version {
             return Err(FsError::Exists);

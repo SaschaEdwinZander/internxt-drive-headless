@@ -69,7 +69,6 @@ pub async fn run(wiring: &AppWiring, args: WebdavArgs, file: Option<&Path>) -> R
             credentials: session.credentials.clone(),
             client: session.client.clone(),
             staging,
-            locks: wiring.process_locks.clone(),
         })
     });
     let fs = DriveFs {
