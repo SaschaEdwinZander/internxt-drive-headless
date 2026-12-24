@@ -64,6 +64,55 @@ async fn app(auth: Option<(String, String)>) -> Router {
     router(filesystem("http://127.0.0.1:1", None).await, auth)
 }
 
+#[tokio::test]
+async fn rclone_downloads_from_an_isolated_server_when_installed() {
+    let dir = TempDir::new().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(super::serve(
+        listener,
+        filesystem("http://127.0.0.1:1", None).await,
+        None,
+    ));
+    for operation in ["lsd", "copy", "sync"] {
+        let mut cmd = tokio::process::Command::new("rclone");
+        cmd.env_clear().args([
+            "--config",
+            "/dev/null",
+            "--webdav-url",
+            &url,
+            "--webdav-vendor",
+            "other",
+            "--retries",
+            "1",
+            operation,
+            ":webdav:",
+        ]);
+        let dest = dir.path().join(operation);
+        if operation != "lsd" {
+            cmd.arg(&dest);
+        }
+        let output = match cmd.output().await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                server.abort();
+                return;
+            }
+            result => result.unwrap(),
+        };
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if operation == "lsd" {
+            assert!(String::from_utf8_lossy(&output.stdout).contains("docs"));
+        } else {
+            assert_eq!(std::fs::read(dest.join("sample.txt")).unwrap(), DATA);
+        }
+    }
+    server.abort();
+}
+
 async fn filesystem(base_url: &str, tmp: Option<&TempDir>) -> DriveFs {
     let repo = Arc::new(MetadataRepositoryImpl::open_in_memory().await.unwrap());
     repo.seed_root(SCOPE_PERSONAL, "root", "Root")

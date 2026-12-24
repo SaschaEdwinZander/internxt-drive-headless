@@ -57,6 +57,29 @@ if [[ ! -f "$REQUIRED_CREDS" || ! -s "$REQUIRED_CREDS" ]]; then
     exit 1
 fi
 
+if [[ ${INTERNXT_SHARED_VOLUME:-} == 1 ]]; then
+    umask 007
+    data="$HOME/.local/share/internxt-drive-headless"
+    if [[ $EUID == 0 ]]; then
+        mkdir -p "$data/locks"
+        touch "$data/drive.db"
+        chown -h 10001:10001 "$data" "$data/locks" "$data/drive.db"
+        chmod 2770 "$data" "$data/locks"
+        chmod 660 "$data/drive.db"
+        if [[ -f "$data/credentials.json" ]]; then
+            chown -h 10001:10001 "$data/credentials.json"
+        fi
+    fi
+fi
+
+if [[ $# -eq 1 && $1 == webdav ]]; then
+    args=(--credentials-file "$REQUIRED_CREDS" webdav)
+    if [[ -n "$WORKSPACE" ]]; then
+        args+=(--workspace "$WORKSPACE")
+    fi
+    exec /usr/local/bin/internxt-drive-headless "${args[@]}"
+fi
+
 if [[ $# -eq 0 || ( $# -eq 1 && "$1" == "mount" ) ]]; then
     mkdir -p "$MOUNTPOINT"
     args=(--credentials-file "$REQUIRED_CREDS" mount)

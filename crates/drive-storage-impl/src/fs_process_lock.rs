@@ -35,7 +35,13 @@ impl ProcessLockService for ProcessLockManager {
             .write(true)
             .create(true)
             .truncate(false)
-            .mode(0o600)
+            .mode(
+                if std::env::var("INTERNXT_SHARED_VOLUME").as_deref() == Ok("1") {
+                    0o660
+                } else {
+                    0o600
+                },
+            )
             .open(path)?;
 
         match file.try_lock() {
