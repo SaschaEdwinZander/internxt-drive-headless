@@ -24,6 +24,9 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
+    /// Serve the indexed Drive over WebDAV without mounting FUSE
+    #[cfg(feature = "webdav")]
+    Webdav(crate::commands::webdav_command::WebdavArgs),
     /// Authenticate with Internxt (email/password + 2FA, --sso-url, or --credentials-file)
     Login {
         #[arg(long)]
