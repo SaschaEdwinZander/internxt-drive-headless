@@ -26,10 +26,6 @@ impl InternxtFsImpl {
         let target = self
             .get_target(scope)
             .ok_or_else(|| self.log_missing_target(ctx.clone()))?;
-        let _scope_lock = self
-            .acquire_scope_operation_lock(scope)
-            .await
-            .map_err(|error| self.map_app_error(ctx.clone(), error))?;
         match self
             .temp_write
             .commit(

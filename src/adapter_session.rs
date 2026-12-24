@@ -1,8 +1,9 @@
 use crate::app_wiring::{AppWiring, DriveServices};
 use drive_api::app_error::Result;
-use drive_api::domain_model::{MountContext, ScopeTarget, SyncStats};
+use drive_api::domain_model::{MountContext, ScopeTarget};
+#[cfg(feature = "webdav")]
 use drive_api::drive_client::DriveClient;
-use drive_api::process_lock::{ProcessLockGuard, ProcessLockService, scope_operation_lock_name};
+use drive_api::process_lock::ProcessLockService;
 use drive_api::service::SyncService;
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use tracing::{error, info, warn};
 
 pub struct AdapterSession {
     #[cfg(feature = "webdav")]
-    pub credentials: drive_api::stored_credentials::StoredCredentials,
+    pub credentials: Arc<RwLock<drive_api::stored_credentials::StoredCredentials>>,
     #[cfg(feature = "webdav")]
     pub client: Arc<dyn DriveClient>,
     pub services: DriveServices,
@@ -65,7 +66,7 @@ impl AdapterSession {
 
         Ok(Self {
             #[cfg(feature = "webdav")]
-            credentials: creds,
+            credentials,
             #[cfg(feature = "webdav")]
             client,
             services,
@@ -82,66 +83,6 @@ impl Drop for AdapterSession {
         for handle in &self.sync_handles {
             handle.abort();
         }
-    }
-}
-
-pub struct ProcessCoordinatedSyncService {
-    inner: Arc<dyn SyncService>,
-    process_locks: Arc<dyn ProcessLockService>,
-}
-
-impl ProcessCoordinatedSyncService {
-    pub fn new(inner: Arc<dyn SyncService>, process_locks: Arc<dyn ProcessLockService>) -> Self {
-        Self {
-            inner,
-            process_locks,
-        }
-    }
-
-    async fn acquire_scope_lock(&self, scope: &str) -> Result<Box<dyn ProcessLockGuard>> {
-        loop {
-            if let Some(guard) = self
-                .process_locks
-                .try_lock(&scope_operation_lock_name(scope))?
-            {
-                return Ok(guard);
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl SyncService for ProcessCoordinatedSyncService {
-    async fn sync_scope(
-        &self,
-        client: &dyn DriveClient,
-        scope: &str,
-        root_uuid: &str,
-        workspace_id: Option<&str>,
-    ) -> Result<SyncStats> {
-        let _guard = self.acquire_scope_lock(scope).await?;
-        self.inner
-            .sync_scope(client, scope, root_uuid, workspace_id)
-            .await
-    }
-
-    async fn sync_folder_tree(
-        &self,
-        client: &dyn DriveClient,
-        scope: &str,
-        root_uuid: &str,
-        root_name: &str,
-    ) -> Result<SyncStats> {
-        let _guard = self.acquire_scope_lock(scope).await?;
-        self.inner
-            .sync_folder_tree(client, scope, root_uuid, root_name)
-            .await
-    }
-
-    async fn ensure_synced_if_needed(&self, target: &ScopeTarget, no_sync: bool) -> Result<()> {
-        let _guard = self.acquire_scope_lock(&target.scope).await?;
-        self.inner.ensure_synced_if_needed(target, no_sync).await
     }
 }
 

@@ -14,7 +14,8 @@ use drive_api::write_staging::WriteStaging;
 use drive_http_impl::{DriveClientImpl, StorageBridgeImpl};
 use drive_impl::{
     AuthServiceImpl, BackupServiceImpl, CredentialsFileServiceImpl, DriveServiceImpl,
-    MountServiceImpl, SyncServiceImpl, TrashServiceImpl, WorkspaceServiceImpl,
+    MountServiceImpl, ProcessCoordinatedSyncService, SyncServiceImpl, TrashServiceImpl,
+    WorkspaceServiceImpl,
 };
 use drive_sqlite_impl::MetadataRepositoryImpl;
 use drive_storage_impl::{
@@ -112,14 +113,17 @@ impl AppWiring {
         let repo: Arc<dyn MetadataRepository> =
             Arc::new(MetadataRepositoryImpl::open(&self.paths.db_file).await?);
         let base_sync_service: Arc<dyn SyncService> = Arc::new(SyncServiceImpl::new(repo.clone()));
-        let sync_service: Arc<dyn SyncService> =
-            Arc::new(crate::adapter_session::ProcessCoordinatedSyncService::new(
-                base_sync_service,
-                self.process_locks.clone(),
-            ));
+        let sync_service: Arc<dyn SyncService> = Arc::new(ProcessCoordinatedSyncService::new(
+            base_sync_service,
+            self.process_locks.clone(),
+        ));
         let drive_service: Arc<dyn DriveService> = Arc::new(
             DriveServiceImpl::new(repo.clone(), sync_service.clone(), self.base_bridge.clone())
-                .with_process_locks(self.process_locks.clone()),
+                .with_process_locks(self.process_locks.clone())
+                .with_staging_config(
+                    self.config.effective_staging_dir(&self.paths),
+                    self.config.upload_staging_max_bytes,
+                ),
         );
         let workspace_service: Arc<dyn WorkspaceService> = Arc::new(WorkspaceServiceImpl::new(
             sync_service.clone(),
@@ -163,11 +167,14 @@ impl AppWiring {
             self.config.cache_max_bytes,
         )?);
         let staging_dir = self.config.effective_staging_dir(&self.paths).join(adapter);
-        let temp_write: Arc<dyn WriteStaging> = Arc::new(WriteStagingImpl::new_with_quota(
-            staging_dir,
-            self.config.upload_concurrency,
-            self.config.upload_staging_max_bytes,
-        )?);
+        let temp_write: Arc<dyn WriteStaging> = Arc::new(
+            WriteStagingImpl::new_with_quota(
+                staging_dir,
+                self.config.upload_concurrency,
+                self.config.upload_staging_max_bytes,
+            )?
+            .with_process_locks(self.process_locks.clone()),
+        );
         Ok((read_cache, temp_write))
     }
 }

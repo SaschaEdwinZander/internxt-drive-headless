@@ -10,7 +10,10 @@ use drive_api::drive_client::{DriveClient, TokenRefresher};
 use drive_api::jwt_token::{
     TokenStatus, decode_jwt_claims, evaluate_token_status, now_unix_secs, seconds_until_refresh,
 };
-use drive_api::process_lock::{ProcessLockGuard, ProcessLockService};
+use drive_api::process_lock::{
+    DEFAULT_PROCESS_LOCK_POLL_INTERVAL, DEFAULT_PROCESS_LOCK_TIMEOUT, ProcessLockGuard,
+    ProcessLockService, acquire_process_lock,
+};
 use drive_api::service::AuthService;
 use drive_api::stored_credentials::{
     LoginCheckResult, StoredCredentials, UserProfile, parse_sso_deeplink,
@@ -62,12 +65,14 @@ impl AuthServiceImpl {
         let Some(process_locks) = &self.process_locks else {
             return Ok(None);
         };
-        loop {
-            if let Some(guard) = process_locks.try_lock("credentials-refresh")? {
-                return Ok(Some(guard));
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        acquire_process_lock(
+            process_locks.as_ref(),
+            "credentials-refresh",
+            DEFAULT_PROCESS_LOCK_TIMEOUT,
+            DEFAULT_PROCESS_LOCK_POLL_INTERVAL,
+        )
+        .await
+        .map(Some)
     }
 
     async fn refresh_or_relogin_locked(
