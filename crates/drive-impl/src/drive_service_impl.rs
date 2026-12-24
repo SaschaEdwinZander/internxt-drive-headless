@@ -18,6 +18,7 @@ use drive_api::process_lock::{
 use drive_api::service::{DriveService, SyncService};
 use drive_api::storage_bridge::StorageBridge;
 use drive_api::stored_credentials::StoredCredentials;
+use drive_api::write_staging::WriteStaging;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,8 +29,7 @@ pub struct DriveServiceImpl {
     pub(crate) sync_service: Arc<dyn SyncService>,
     pub(crate) base_bridge: Arc<dyn StorageBridge>,
     process_locks: Option<Arc<dyn ProcessLockService>>,
-    pub(crate) staging_dir: Option<PathBuf>,
-    pub(crate) staging_max_bytes: u64,
+    pub(crate) staging: Option<Arc<dyn WriteStaging>>,
 }
 
 impl DriveServiceImpl {
@@ -43,8 +43,7 @@ impl DriveServiceImpl {
             sync_service,
             base_bridge,
             process_locks: None,
-            staging_dir: None,
-            staging_max_bytes: 0,
+            staging: None,
         }
     }
 
@@ -53,9 +52,8 @@ impl DriveServiceImpl {
         self
     }
 
-    pub fn with_staging_config(mut self, staging_dir: PathBuf, staging_max_bytes: u64) -> Self {
-        self.staging_dir = Some(staging_dir);
-        self.staging_max_bytes = staging_max_bytes;
+    pub fn with_staging(mut self, staging: Arc<dyn WriteStaging>) -> Self {
+        self.staging = Some(staging);
         self
     }
 

@@ -117,13 +117,18 @@ impl AppWiring {
             base_sync_service,
             self.process_locks.clone(),
         ));
+        let drive_staging: Arc<dyn WriteStaging> = Arc::new(
+            WriteStagingImpl::new_with_quota(
+                self.config.effective_staging_dir(&self.paths).join("drive"),
+                self.config.upload_concurrency,
+                self.config.upload_staging_max_bytes,
+            )?
+            .with_process_locks(self.process_locks.clone()),
+        );
         let drive_service: Arc<dyn DriveService> = Arc::new(
             DriveServiceImpl::new(repo.clone(), sync_service.clone(), self.base_bridge.clone())
                 .with_process_locks(self.process_locks.clone())
-                .with_staging_config(
-                    self.config.effective_staging_dir(&self.paths),
-                    self.config.upload_staging_max_bytes,
-                ),
+                .with_staging(drive_staging),
         );
         let workspace_service: Arc<dyn WorkspaceService> = Arc::new(WorkspaceServiceImpl::new(
             sync_service.clone(),

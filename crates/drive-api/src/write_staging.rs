@@ -4,7 +4,12 @@ use crate::block_cache::BlockCache;
 use crate::domain_model::{FileRecord, ScopeTarget, StagedSnapshot, StagingStats};
 use crate::metadata_repository::MetadataRepository;
 use async_trait::async_trait;
+use std::path::Path;
 use std::time::SystemTime;
+
+pub trait StagedTempFile: Send + Sync {
+    fn path(&self) -> &Path;
+}
 
 #[async_trait]
 pub trait WriteStaging: Send + Sync {
@@ -50,6 +55,8 @@ pub trait WriteStaging: Send + Sync {
     ) -> Result<Option<FileSyncDto>>;
 
     async fn close_session(&self, session_id: u64);
+
+    async fn allocate_temp_file(&self, reserved_bytes: u64) -> Result<Box<dyn StagedTempFile>>;
 
     fn stats(&self) -> StagingStats;
 }

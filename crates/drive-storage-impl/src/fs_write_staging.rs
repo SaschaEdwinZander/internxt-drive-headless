@@ -8,7 +8,7 @@ use drive_api::block_cache::BlockCache;
 use drive_api::domain_model::{FileRecord, ScopeTarget, StagedSnapshot, StagingStats};
 use drive_api::metadata_repository::MetadataRepository;
 use drive_api::process_lock::ProcessLockService;
-use drive_api::write_staging::WriteStaging;
+use drive_api::write_staging::{StagedTempFile, WriteStaging};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +30,7 @@ pub(crate) struct StagedSession {
     hydrated: bool,
     pub(crate) dirty: bool,
     pub(crate) size: u64,
-    reserved_bytes: u64,
+    pub(crate) reserved_bytes: u64,
     pub(crate) mtime: SystemTime,
 }
 
@@ -61,17 +61,17 @@ impl From<&FileRecord> for StagedFileVersion {
     }
 }
 
-struct SessionEntry {
-    lock: Arc<Mutex<StagedSession>>,
+pub(crate) struct SessionEntry {
+    pub(crate) lock: Arc<Mutex<StagedSession>>,
 }
 
 #[derive(Clone)]
 pub struct WriteStagingImpl {
-    temp_dir: PathBuf,
-    next_id: Arc<AtomicU64>,
-    sessions: Arc<DashMap<u64, SessionEntry>>,
+    pub(crate) temp_dir: PathBuf,
+    pub(crate) next_id: Arc<AtomicU64>,
+    pub(crate) sessions: Arc<DashMap<u64, SessionEntry>>,
     pub(crate) upload_sem: Arc<Semaphore>,
-    quota: Arc<StagingQuota>,
+    pub(crate) quota: Arc<StagingQuota>,
     pub(crate) process_locks: Option<Arc<dyn ProcessLockService>>,
 }
 
@@ -554,14 +554,11 @@ impl WriteStaging for WriteStagingImpl {
     }
 
     async fn close_session(&self, session_id: u64) {
-        if let Some((_, entry)) = self.sessions.remove(&session_id) {
-            let mut s = entry.lock.lock().await;
-            s.file = None;
-            let _ = tokio::fs::remove_file(&s.temp_path).await;
-            let released = s.reserved_bytes;
-            s.reserved_bytes = 0;
-            self.quota.release(released);
-        }
+        self.close_session_impl(session_id).await;
+    }
+
+    async fn allocate_temp_file(&self, reserved_bytes: u64) -> Result<Box<dyn StagedTempFile>> {
+        self.allocate_temp_file_impl(reserved_bytes).await
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::fs_write_staging::{StagedFileVersion, StagedSession, WriteStagingImpl};
+use crate::staging_quota_tracker::StagingQuota;
 use chrono::{DateTime, SecondsFormat, Utc};
 use drive_api::api_dto::{CreateFileDto, FileSyncDto};
 use drive_api::app_error::{AppError, Result};
@@ -9,8 +10,31 @@ use drive_api::process_lock::{
     DEFAULT_PROCESS_LOCK_POLL_INTERVAL, DEFAULT_PROCESS_LOCK_TIMEOUT, ProcessLockGuard,
     acquire_process_lock, scope_operation_lock_name,
 };
+use drive_api::write_staging::StagedTempFile;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::io::AsyncWriteExt;
 use tracing::{debug, warn};
+
+pub(crate) struct FsStagedTempFile {
+    path: PathBuf,
+    quota: Arc<StagingQuota>,
+    reserved_bytes: u64,
+}
+
+impl StagedTempFile for FsStagedTempFile {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for FsStagedTempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        self.quota.release(self.reserved_bytes);
+    }
+}
 
 async fn check_commit_conflict(s: &StagedSession, repo: &dyn MetadataRepository) -> Result<()> {
     if let Some(existing_uuid) = &s.existing_uuid {
@@ -198,5 +222,60 @@ impl WriteStagingImpl {
             warn!(fid, error = %e, "Failed deleting orphaned bucket object after commit conflict/error");
         }
         commit_result
+    }
+
+    pub(crate) async fn close_session_impl(&self, session_id: u64) {
+        if let Some((_, entry)) = self.sessions.remove(&session_id) {
+            let mut s = entry.lock.lock().await;
+            s.file = None;
+            let _ = tokio::fs::remove_file(&s.temp_path).await;
+            let released = s.reserved_bytes;
+            s.reserved_bytes = 0;
+            self.quota.release(released);
+        }
+    }
+
+    pub(crate) async fn allocate_temp_file_impl(
+        &self,
+        reserved_bytes: u64,
+    ) -> Result<Box<dyn StagedTempFile>> {
+        self.quota.reserve(reserved_bytes, 0).await;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let path = self
+            .temp_dir
+            .join(format!("stage_copy_{}_{id}.bin", std::process::id()));
+        if let Err(err) = tokio::fs::File::create(&path).await {
+            self.quota.release(reserved_bytes);
+            return Err(err.into());
+        }
+        Ok(Box::new(FsStagedTempFile {
+            path,
+            quota: self.quota.clone(),
+            reserved_bytes,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drive_api::write_staging::WriteStaging;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn allocate_temp_file_tracks_quota_and_cleans_up_on_drop() {
+        let tmp = TempDir::new().unwrap();
+        let stage_dir = tmp.path().join("staging");
+        let staging = WriteStagingImpl::new_with_quota(stage_dir.clone(), 2, 1024).unwrap();
+
+        let temp = staging.allocate_temp_file(256).await.unwrap();
+        let temp_path = temp.path().to_path_buf();
+        assert!(temp_path.starts_with(&stage_dir));
+        assert!(temp_path.exists());
+        assert_eq!(staging.stats().staged_bytes, 256);
+
+        drop(temp);
+        assert!(!temp_path.exists());
+        assert_eq!(staging.stats().staged_bytes, 0);
     }
 }
