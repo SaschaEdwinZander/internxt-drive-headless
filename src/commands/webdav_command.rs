@@ -17,6 +17,9 @@ pub struct WebdavArgs {
     /// Only behind a trusted authenticating proxy
     #[arg(long, env = "WEBDAV_NO_AUTH")]
     no_auth: bool,
+    /// Allow uploads and changes, including moving items to trash
+    #[arg(long, env = "WEBDAV_ENABLE_WRITING")]
+    enable_writing: bool,
     #[arg(long)]
     workspace: Option<String>,
 }
@@ -59,8 +62,19 @@ pub async fn run(wiring: &AppWiring, args: WebdavArgs, file: Option<&Path>) -> R
         .find(|t| t.scope == session.context.primary_scope)
         .cloned()
         .ok_or_else(|| AppError::NotFound("Missing primary scope".into()))?;
-    let (cache, _) = wiring.open_adapter_storage("webdav")?;
+    let (cache, staging) = wiring.open_adapter_storage("webdav")?;
+    let writes = args.enable_writing.then(|| {
+        std::sync::Arc::new(drive_webdav_impl::WriteContext {
+            service: session.services.drive_service.clone(),
+            credentials: session.credentials.clone(),
+            client: session.client.clone(),
+            staging,
+            locks: wiring.process_locks.clone(),
+        })
+    });
     let fs = DriveFs {
+        writes,
+        overwrite: true,
         target,
         cache,
         repo: session.services.repo.clone(),

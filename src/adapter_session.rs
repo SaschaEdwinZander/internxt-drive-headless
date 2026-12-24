@@ -12,6 +12,10 @@ use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 
 pub struct AdapterSession {
+    #[cfg(feature = "webdav")]
+    pub credentials: drive_api::stored_credentials::StoredCredentials,
+    #[cfg(feature = "webdav")]
+    pub client: Arc<dyn DriveClient>,
     pub services: DriveServices,
     pub context: MountContext,
     refresh_handle: JoinHandle<()>,
@@ -60,6 +64,10 @@ impl AdapterSession {
         );
 
         Ok(Self {
+            #[cfg(feature = "webdav")]
+            credentials: creds,
+            #[cfg(feature = "webdav")]
+            client,
             services,
             context,
             refresh_handle,

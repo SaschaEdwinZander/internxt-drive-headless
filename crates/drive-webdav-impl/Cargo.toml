@@ -19,6 +19,10 @@ subtle = "2"
 base64 = "0.22"
 
 [dev-dependencies]
+drive-impl = { path = "../drive-impl" }
+drive-storage-impl = { path = "../drive-storage-impl" }
+tempfile = "3"
+wiremock = "0.6"
 drive-http-impl = { path = "../drive-http-impl" }
 drive-sqlite-impl = { path = "../drive-sqlite-impl" }
 async-trait = "0.1"

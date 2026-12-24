@@ -1,4 +1,7 @@
-use crate::DriveFs;
+#[path = "upload.rs"]
+mod upload;
+
+use crate::{DriveFs, WriteContext};
 use bytes::{Buf, Bytes};
 use chrono::DateTime;
 use dav_server::davpath::DavPath;
@@ -14,12 +17,24 @@ use sha2::{Digest, Sha256};
 use std::fmt::{self, Write};
 use std::future::ready;
 use std::io::SeekFrom;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn fs_error(error: AppError) -> FsError {
     match error {
-        AppError::NotFound(_) => FsError::NotFound,
-        AppError::InvalidPath(_) => FsError::Forbidden,
+        AppError::NotFound(_) | AppError::Api { status: 404, .. } => FsError::NotFound,
+        AppError::InvalidPath(_) | AppError::Api { status: 403, .. } => FsError::Forbidden,
+        AppError::AlreadyExists(_)
+        | AppError::Api {
+            status: 409 | 412, ..
+        } => FsError::Exists,
+        AppError::Api {
+            status: 402 | 413, ..
+        } => FsError::TooLarge,
+        AppError::Api { status: 507, .. } => FsError::InsufficientStorage,
+        AppError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull => {
+            FsError::InsufficientStorage
+        }
         _ => FsError::GeneralFailure,
     }
 }
@@ -37,23 +52,62 @@ enum Node {
     File(FileRecord),
 }
 
+fn relative_path(path: &DavPath) -> FsResult<&str> {
+    let decoded = std::str::from_utf8(path.as_bytes()).map_err(|_| FsError::Forbidden)?;
+    if decoded.is_empty() {
+        return Ok("");
+    }
+    let relative = decoded.strip_prefix('/').ok_or(FsError::Forbidden)?;
+    let relative = relative.strip_suffix('/').unwrap_or(relative);
+    if !relative.is_empty() && !relative.split('/').all(safe_name) {
+        return Err(FsError::Forbidden);
+    }
+
+    Ok(relative)
+}
+
+fn write_path(path: &DavPath) -> FsResult<&str> {
+    let relative = relative_path(path)?;
+    if relative.is_empty() {
+        return Err(FsError::Forbidden);
+    }
+    Ok(relative)
+}
+
+fn transfer_paths<'a>(from: &'a DavPath, to: &'a DavPath) -> FsResult<(&'a str, &'a str)> {
+    let from = write_path(from)?;
+    let to = write_path(to)?;
+    if from == to || from.starts_with(&format!("{to}/")) || to.starts_with(&format!("{from}/")) {
+        return Err(FsError::Forbidden);
+    }
+    Ok((from, to))
+}
+
 impl DriveFs {
-    async fn resolve(&self, path: &DavPath) -> FsResult<Node> {
-        let decoded = std::str::from_utf8(path.as_bytes()).map_err(|_| FsError::Forbidden)?;
-        let relative = decoded.strip_prefix('/').ok_or(FsError::Forbidden)?;
-        let relative = relative.strip_suffix('/').unwrap_or(relative);
-        if !relative.is_empty() && !relative.split('/').all(safe_name) {
+    fn write_context(&self) -> FsResult<&Arc<WriteContext>> {
+        if self.target.read_only {
             return Err(FsError::Forbidden);
         }
+        self.writes.as_ref().ok_or(FsError::Forbidden)
+    }
 
+    async fn parent(&self, relative: &str) -> FsResult<FolderRecord> {
         let scope = &self.target.scope;
-        let (parent, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+        let parent = relative.rsplit_once('/').map_or("", |(parent, _)| parent);
         let folder = resolve_folder_path(self.repo.as_ref(), scope, &self.target.root_uuid, parent)
             .await
             .map_err(fs_error)?;
         if folder.status != "EXISTS" {
             return Err(FsError::NotFound);
         }
+        Ok(folder)
+    }
+
+    async fn resolve(&self, path: &DavPath) -> FsResult<Node> {
+        let relative = relative_path(path)?;
+        let scope = &self.target.scope;
+        let folder = self.parent(relative).await?;
+        let name = relative.rsplit('/').next().unwrap_or_default();
         if name.is_empty() {
             return Ok(Node::Folder(folder));
         }
@@ -85,8 +139,10 @@ impl DavFileSystem for DriveFs {
         options: OpenOptions,
     ) -> FsFuture<'a, Box<dyn DavFile>> {
         Box::pin(async move {
+            if options.write {
+                return upload::open(self, path, options).await;
+            }
             if !options.read
-                || options.write
                 || options.append
                 || options.truncate
                 || options.create
@@ -148,6 +204,102 @@ impl DavFileSystem for DriveFs {
 
     fn symlink_metadata<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, Box<dyn DavMetaData>> {
         self.metadata(path)
+    }
+
+    fn create_dir<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let ctx = self.write_context()?;
+            let remote = write_path(path)?;
+            let parent = self.parent(remote).await?;
+            let name = remote.rsplit('/').next().ok_or(FsError::Forbidden)?;
+            if self
+                .repo
+                .find_child_file(&self.target.scope, &parent.uuid, name)
+                .await
+                .map_err(fs_error)?
+                .is_some()
+            {
+                return Err(FsError::Exists);
+            }
+            ctx.service
+                .mkdir(
+                    &ctx.credentials,
+                    ctx.client.as_ref(),
+                    remote,
+                    self.target.workspace_id.as_deref(),
+                )
+                .await
+                .map(|_| ())
+                .map_err(fs_error)
+        })
+    }
+
+    fn remove_file<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let ctx = self.write_context()?;
+            ctx.service
+                .rm(
+                    &ctx.credentials,
+                    ctx.client.as_ref(),
+                    write_path(path)?,
+                    self.target.workspace_id.as_deref(),
+                )
+                .await
+                .map(|_| ())
+                .map_err(fs_error)
+        })
+    }
+
+    fn remove_dir<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
+        self.remove_tree(path)
+    }
+
+    fn remove_tree<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
+        self.remove_file(path)
+    }
+
+    fn rename<'a>(&'a self, from: &'a DavPath, to: &'a DavPath) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let ctx = self.write_context()?;
+            let (from, to) = transfer_paths(from, to)?;
+            ctx.service
+                .move_path(
+                    &ctx.credentials,
+                    ctx.client.as_ref(),
+                    from,
+                    to,
+                    self.target.workspace_id.as_deref(),
+                    self.overwrite,
+                )
+                .await
+                .map_err(fs_error)
+        })
+    }
+
+    fn rename_replace<'a>(&'a self, from: &'a DavPath, to: &'a DavPath) -> FsFuture<'a, ()> {
+        self.rename(from, to)
+    }
+
+    fn copy<'a>(&'a self, from: &'a DavPath, to: &'a DavPath) -> FsFuture<'a, ()> {
+        Box::pin(async move {
+            let ctx = self.write_context()?;
+            let (from, to) = transfer_paths(from, to)?;
+            ctx.service
+                .copy_path(
+                    &ctx.credentials,
+                    ctx.client.as_ref(),
+                    from,
+                    to,
+                    self.target.workspace_id.as_deref(),
+                    self.overwrite,
+                )
+                .await
+                .map_err(fs_error)
+        })
+    }
+
+    fn copy_tree<'a>(&'a self, from: &'a DavPath, to: &'a DavPath) -> FsFuture<'a, ()> {
+        self.copy(from, to)
     }
 }
 

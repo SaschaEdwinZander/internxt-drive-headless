@@ -876,13 +876,17 @@ dependencies = [
  "dav-server",
  "drive-api",
  "drive-http-impl",
+ "drive-impl",
  "drive-sqlite-impl",
+ "drive-storage-impl",
  "futures-util",
  "serde_json",
  "sha2",
  "subtle",
+ "tempfile",
  "tokio",
  "tower",
+ "wiremock",
 ]
 
 [[package]]
