@@ -26,5 +26,6 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now \
         internxt-drive-headless-mount.service \
         internxt-drive-headless-mcp.service \
+        internxt-drive-headless-webdav.service \
         >/dev/null 2>&1 || true
 fi

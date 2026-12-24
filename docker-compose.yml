@@ -59,7 +59,7 @@ services:
       CREDS_FILE: /var/lib/internxt-drive-headless/.config/internxt-drive-headless/creds.json
       INTERNXT_SHARED_VOLUME: "1"
       WEBDAV_BIND: 0.0.0.0:3005
-      WEBDAV_USERNAME: ${WEBDAV_USERNAME:-drive}
+      WEBDAV_USERNAME: ${WEBDAV_USERNAME:-}
       WEBDAV_PASSWORD: ${WEBDAV_PASSWORD:-}
       WEBDAV_PASSWORD_FILE: ${WEBDAV_PASSWORD_FILE:-}
       WEBDAV_NO_AUTH: ${WEBDAV_NO_AUTH:-false}

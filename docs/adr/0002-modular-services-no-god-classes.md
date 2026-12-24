@@ -13,7 +13,7 @@ In the past, oversized files and god classes in this repository were actively di
    Keep each `.rs` file focused on a single concern or cohesive operation group.
 2. **Production code size limits:**
    - **New `.rs` files:** at most **450 production lines** (lines before the top-level `#[cfg(test)]` module).
-   - **Functions:** target **<= 80 lines** and cognitive complexity **<= 25**, configured in [`clippy.toml`](../../clippy.toml).
+   - **Functions:** target **<= 80 lines** and cognitive complexity **<= 25** (advisory thresholds in [`clippy.toml`](../../clippy.toml); pedantic/nursery lints are allow-by-default and checked on demand with `cargo clippy --lib --bins --locked -- -W clippy::too_many_lines -W clippy::cognitive_complexity`).
 3. **Decompose instead of appending:**
    - When adding a new operation or use case to an existing service or adapter that is already near or above 450 production lines, extract a focused submodule rather than appending to the existing file (for example, `drive_service/move_ops.rs` and `drive_service/copy_ops.rs` instead of growing `drive_service_impl.rs`).
    - Split adapter crates along natural seams: protocol/HTTP wiring, path & security validation, metadata/ETag mapping, read path, and write/staging path.

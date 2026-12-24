@@ -15,7 +15,7 @@
   - `drive-mcp-impl`: MCP server (`stdio` / `http`)
   - `drive-webdav-impl`: optional WebDAV server adapter (enabled by default)
   - `src/`: CLI entrypoints, wiring (`app_wiring.rs`), daemon process
-- **Adding a new adapter/service or changing Linux packages, systemd units, AppImage, Docker** → update `systemd/`, `packaging/` (`nfpm.yaml`, `systemd/`, `config/`), `.env.example`, `docker-compose.yml`, `Dockerfile`, and `.github/workflows/ci.yml`.
+- **Adding a new adapter/service or changing Linux packages, systemd units, AppImage, Docker** → update `systemd/`, `packaging/` (`nfpm.yaml`, `systemd/`, `config/`, `scripts/`), `.env.example`, `docker-compose.yml`, `Dockerfile`, and `.github/workflows/ci.yml`.
 
 ## Non-Obvious Conventions
 
@@ -29,7 +29,7 @@
 Run before finishing any change:
 
 ```bash
-cargo fmt --all -- --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked
+./scripts/verify.sh
 ```
 
 For shell script edits (`*.sh`), also run `shellcheck` on the modified scripts.

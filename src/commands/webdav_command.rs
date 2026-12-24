@@ -10,9 +10,9 @@ use std::{
 pub struct WebdavArgs {
     #[arg(long, env = "WEBDAV_BIND", default_value = "127.0.0.1:3005")]
     bind: SocketAddr,
-    #[arg(long, env = "WEBDAV_USERNAME", conflicts_with = "no_auth")]
+    #[arg(long, env = "WEBDAV_USERNAME")]
     username: Option<String>,
-    #[arg(long, env = "WEBDAV_PASSWORD_FILE", conflicts_with = "no_auth")]
+    #[arg(long, env = "WEBDAV_PASSWORD_FILE")]
     password_file: Option<PathBuf>,
     /// Only behind a trusted authenticating proxy
     #[arg(long, env = "WEBDAV_NO_AUTH")]
@@ -24,35 +24,57 @@ pub struct WebdavArgs {
     workspace: Option<String>,
 }
 
+async fn resolve_password(
+    password_file: Option<PathBuf>,
+    env_password: Option<std::ffi::OsString>,
+) -> Result<Option<String>> {
+    match password_file.filter(|p| !p.as_os_str().is_empty()) {
+        Some(path) => Ok(Some(
+            tokio::fs::read_to_string(path)
+                .await?
+                .trim_end_matches(['\r', '\n'])
+                .to_owned(),
+        )),
+        None => env_password
+            .map(|s| {
+                s.into_string()
+                    .map_err(|_| AppError::Auth("Invalid WebDAV password encoding".into()))
+            })
+            .transpose()
+            .map(|opt| opt.filter(|s| !s.is_empty())),
+    }
+}
+
 fn credentials(
     addr: SocketAddr,
     user: Option<String>,
     password: Option<String>,
     no_auth: bool,
 ) -> Result<Option<(String, String)>> {
-    match (user,password) {
-        (Some(u),Some(p)) if !no_auth && !u.is_empty() && !u.contains(':') && !p.is_empty()=>Ok(Some((u,p))),
-        (None,None) if addr.ip().is_loopback() || no_auth=>Ok(None),
-        _=>Err(AppError::Auth("WebDAV requires a username and password outside loopback; use --no-auth only behind a trusted proxy".into()))
+    let user = user.filter(|u| !u.is_empty());
+    let password = password.filter(|p| !p.is_empty());
+    if no_auth {
+        if user.is_some() || password.is_some() {
+            return Err(AppError::Auth(
+                "Cannot combine --no-auth with WebDAV credentials".into(),
+            ));
+        }
+        return Ok(None);
+    }
+    match (user, password) {
+        (Some(u), Some(p)) if !u.contains(':') => Ok(Some((u, p))),
+        (None, None) if addr.ip().is_loopback() => Ok(None),
+        _ => Err(AppError::Auth(
+            "WebDAV requires a username and password outside loopback; use --no-auth only behind a trusted proxy".into(),
+        )),
     }
 }
 
 pub async fn run(wiring: &AppWiring, args: WebdavArgs, file: Option<&Path>) -> Result<()> {
-    let password = match args.password_file {
-        Some(path) => Some(
-            tokio::fs::read_to_string(path)
-                .await?
-                .trim_end_matches(['\r', '\n'])
-                .to_owned(),
-        ),
-        None => std::env::var_os("WEBDAV_PASSWORD")
-            .map(|s| {
-                s.into_string()
-                    .map_err(|_| AppError::Auth("Invalid WebDAV password encoding".into()))
-            })
-            .transpose()?,
-    };
-    let auth = credentials(args.bind, args.username, password, args.no_auth)?;
+    let username = args.username.filter(|u| !u.is_empty());
+    let password =
+        resolve_password(args.password_file, std::env::var_os("WEBDAV_PASSWORD")).await?;
+    let auth = credentials(args.bind, username, password, args.no_auth)?;
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     let session = AdapterSession::start(wiring, file, args.workspace.as_deref(), true).await?;
     let target = session
@@ -83,10 +105,56 @@ pub async fn run(wiring: &AppWiring, args: WebdavArgs, file: Option<&Path>) -> R
     Ok(())
 }
 
-#[test]
-fn protects_public_bind() {
-    let addr = "0.0.0.0:3005".parse().unwrap();
-    assert!(credentials(addr, None, None, false).is_err());
-    assert!(credentials(addr, None, None, true).is_ok());
-    assert!(credentials(addr, Some("u".into()), Some(String::new()), false).is_err());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn protects_public_bind() {
+        let public: SocketAddr = "0.0.0.0:3005".parse().unwrap();
+        let loopback: SocketAddr = "127.0.0.1:3005".parse().unwrap();
+
+        assert!(credentials(public, None, None, false).is_err());
+        assert!(credentials(public, None, None, true).is_ok());
+        assert!(credentials(public, Some(String::new()), Some(String::new()), true).is_ok());
+        assert!(credentials(public, Some("u".into()), None, true).is_err());
+        assert!(credentials(public, None, Some("p".into()), true).is_err());
+
+        assert!(credentials(loopback, None, None, false).is_ok());
+        assert!(credentials(loopback, Some(String::new()), Some(String::new()), false).is_ok());
+
+        assert_eq!(
+            credentials(public, Some("user".into()), Some("pass".into()), false).unwrap(),
+            Some(("user".into(), "pass".into()))
+        );
+        assert!(credentials(public, Some("u:1".into()), Some("pass".into()), false).is_err());
+        assert!(credentials(public, Some("u".into()), Some(String::new()), false).is_err());
+    }
+
+    #[tokio::test]
+    async fn resolve_password_normalizes_empty_and_trims_file_newline() {
+        assert_eq!(
+            resolve_password(Some(PathBuf::new()), Some(OsString::new()))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_password(Some(PathBuf::new()), Some(OsString::from("secret")))
+                .await
+                .unwrap(),
+            Some("secret".into())
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pw.txt");
+        tokio::fs::write(&file, "my-secret\r\n").await.unwrap();
+        assert_eq!(
+            resolve_password(Some(file), Some(OsString::from("ignored")))
+                .await
+                .unwrap(),
+            Some("my-secret".into())
+        );
+    }
 }

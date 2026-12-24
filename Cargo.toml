@@ -7,8 +7,8 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 readme = "README.md"
-description = "Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server"
-keywords = ["internxt", "fuse", "cli", "mcp", "cloud-storage"]
+description = "Headless Rust Internxt Drive client with native Linux FUSE mount, WebDAV, and MCP servers"
+keywords = ["internxt", "fuse", "cli", "mcp", "webdav", "cloud-storage"]
 categories = ["command-line-utilities", "filesystem"]
 
 [workspace]

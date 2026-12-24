@@ -1,6 +1,6 @@
 # Coding Standards
 
-Review checklist for pull requests and diff reviews in `internxt-drive-headless`. Mechanical checks (`cargo fmt`, `cargo clippy`, `scripts/check-module-size.sh`, `cargo deny`, `shellcheck`) run automatically; this document covers the judgement calls reviewers enforce.
+Review checklist for pull requests and diff reviews in `internxt-drive-headless`. Mechanical checks (`cargo fmt`, `cargo clippy`, `scripts/check-module-size.sh`, `scripts/check-architecture.sh`, `cargo deny`, `shellcheck`) run automatically; this document covers the judgement calls reviewers enforce.
 
 ## 1. Hexagonal Architecture Variant
 
@@ -21,7 +21,7 @@ Follow [ADR 0002: Modular Services and Anti-God-Class Guardrails](docs/adr/0002-
 - Do not raise ceilings in `scripts/check-module-size.sh` or add new legacy exceptions; lower ceilings when refactoring existing large files.
 - Prefer standard Rust module declarations (`mod foo;` in `lib.rs`/`mod.rs`) over `#[path = "..."]` indirection.
 - Keep test modules focused and split very large test suites into submodule files when readability drops.
-- Target function length `<= 80` lines and cognitive complexity `<= 25` (configured in `clippy.toml`).
+- Target function length `<= 80` lines and cognitive complexity `<= 25` (`clippy.toml` holds these advisory thresholds for pedantic/nursery lints not enabled globally yet; check on demand with `cargo clippy --lib --bins --locked -- -W clippy::too_many_lines -W clippy::cognitive_complexity`).
 
 ## 3. Concurrency, Locking & Resource Discipline
 
@@ -33,5 +33,5 @@ Follow [ADR 0002: Modular Services and Anti-God-Class Guardrails](docs/adr/0002-
 ## 4. Dependency & Packaging Hygiene
 
 - **Workspace dependency alignment:** Keep major versions aligned across `Cargo.toml` and `crates/*/Cargo.toml` (avoid introducing duplicate major versions of shared crates such as `base64`, `sha2`, `tokio`, or `axum`).
-- **Adapter/service parity:** When adding a new user-facing adapter or service, keep all distribution surfaces in sync: `systemd/`, `packaging/` (`nfpm.yaml`, `systemd/`, `config/`), `.env.example`, `docker-compose.yml`, `Dockerfile`, and smoke tests in `.github/workflows/ci.yml`.
+- **Adapter/service parity:** When adding a new user-facing adapter or service, keep all distribution surfaces in sync: `systemd/`, `packaging/` (`nfpm.yaml`, `systemd/`, `config/`, `scripts/`), `.env.example`, `docker-compose.yml`, `Dockerfile`, and smoke tests in `.github/workflows/ci.yml`.
 - **Feature-gated adapters:** Verify optional adapters build both with default features and with `--no-default-features --locked`.

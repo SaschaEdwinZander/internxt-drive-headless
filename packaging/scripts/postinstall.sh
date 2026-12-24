@@ -31,7 +31,7 @@ if [ -d /etc/internxt-drive-headless ]; then
     chmod 0750 /etc/internxt-drive-headless
 fi
 
-for cfg in /etc/internxt-drive-headless/mount.env /etc/internxt-drive-headless/mcp.env; do
+for cfg in /etc/internxt-drive-headless/mount.env /etc/internxt-drive-headless/mcp.env /etc/internxt-drive-headless/webdav.env; do
     if [ -f "$cfg" ]; then
         chown root:internxt "$cfg"
         chmod 0640 "$cfg"
@@ -62,8 +62,9 @@ cat <<'EOF'
 internxt-drive-headless installed. Next steps:
   1. Authenticate as the 'internxt' user (or configure GLOBAL_ARGS=--credentials-file ...):
        sudo -u internxt HOME=/var/lib/internxt-drive-headless internxt-drive-headless login
-  2. Edit /etc/internxt-drive-headless/mount.env and/or /etc/internxt-drive-headless/mcp.env.
+  2. Edit /etc/internxt-drive-headless/mount.env, /etc/internxt-drive-headless/mcp.env, and/or /etc/internxt-drive-headless/webdav.env.
   3. Enable and start the desired service(s):
        sudo systemctl enable --now internxt-drive-headless-mount.service
        sudo systemctl enable --now internxt-drive-headless-mcp.service
+       sudo systemctl enable --now internxt-drive-headless-webdav.service
 EOF

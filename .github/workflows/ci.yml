@@ -33,6 +33,9 @@ jobs:
       - name: Check module size limits
         run: ./scripts/check-module-size.sh
 
+      - name: Check hexagonal architecture boundaries
+        run: ./scripts/check-architecture.sh
+
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
