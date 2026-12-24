@@ -5,6 +5,7 @@ use async_trait::async_trait;
 
 #[async_trait]
 pub trait MetadataRepository: Send + Sync {
+    async fn bind_account(&self, user_id: &str, personal_root_uuid: &str) -> Result<()>;
     async fn seed_root(&self, scope: &str, root_uuid: &str, name: &str) -> Result<()>;
     async fn upsert_folders(&self, scope: &str, items: &[FolderSyncDto]) -> Result<()>;
     async fn upsert_files(&self, scope: &str, items: &[FileSyncDto]) -> Result<()>;

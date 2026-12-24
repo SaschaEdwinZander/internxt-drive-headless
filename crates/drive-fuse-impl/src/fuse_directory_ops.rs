@@ -335,6 +335,18 @@ impl InternxtFsImpl {
                     .scope(&scope),
             )
         })?;
+        let _scope_lock = self
+            .acquire_scope_operation_lock(&scope)
+            .await
+            .map_err(|error| {
+                self.map_app_error(
+                    FuseOpContext::new("mkdir")
+                        .ino(parent)
+                        .name(name_str)
+                        .scope(&scope),
+                    error,
+                )
+            })?;
         if self
             .repo
             .find_child_folder(&scope, &parent_uuid, name_str)
@@ -402,6 +414,18 @@ impl InternxtFsImpl {
                     .scope(&scope),
             )
         })?;
+        let _scope_lock = self
+            .acquire_scope_operation_lock(&scope)
+            .await
+            .map_err(|error| {
+                self.map_app_error(
+                    FuseOpContext::new("rmdir")
+                        .ino(parent)
+                        .name(name_str)
+                        .scope(&scope),
+                    error,
+                )
+            })?;
         let folder = self
             .repo
             .find_child_folder(&scope, &parent_uuid, name_str)

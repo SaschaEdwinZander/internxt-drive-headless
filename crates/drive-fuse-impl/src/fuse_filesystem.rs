@@ -4,6 +4,7 @@ use dashmap::DashMap;
 use drive_api::block_cache::BlockCache;
 use drive_api::domain_model::{MountContext, ScopeTarget, VirtualMountSubdir};
 use drive_api::metadata_repository::MetadataRepository;
+use drive_api::process_lock::{ProcessLockGuard, ProcessLockService, scope_operation_lock_name};
 use drive_api::write_staging::WriteStaging;
 use fuser::{
     BsdFileFlags, Errno, FileHandle, Filesystem, FopenFlags, Generation, INodeNo, LockOwner,
@@ -52,6 +53,7 @@ pub struct InternxtFsImpl {
     pub(crate) gid: u32,
     pub(crate) statfs_cache: Mutex<Option<(Instant, u64, u64)>>,
     pub(crate) options: FuseMountOptions,
+    pub(crate) process_locks: Option<Arc<dyn ProcessLockService>>,
 }
 
 impl InternxtFsImpl {
@@ -80,6 +82,38 @@ impl InternxtFsImpl {
         ctx: MountContext,
         options: FuseMountOptions,
     ) -> Self {
+        Self::new_with_optional_process_locks(rt, repo, read_cache, temp_write, ctx, options, None)
+    }
+
+    pub fn new_with_options_and_process_locks(
+        rt: Handle,
+        repo: Arc<dyn MetadataRepository>,
+        read_cache: Arc<dyn BlockCache>,
+        temp_write: Arc<dyn WriteStaging>,
+        ctx: MountContext,
+        options: FuseMountOptions,
+        process_locks: Arc<dyn ProcessLockService>,
+    ) -> Self {
+        Self::new_with_optional_process_locks(
+            rt,
+            repo,
+            read_cache,
+            temp_write,
+            ctx,
+            options,
+            Some(process_locks),
+        )
+    }
+
+    fn new_with_optional_process_locks(
+        rt: Handle,
+        repo: Arc<dyn MetadataRepository>,
+        read_cache: Arc<dyn BlockCache>,
+        temp_write: Arc<dyn WriteStaging>,
+        ctx: MountContext,
+        options: FuseMountOptions,
+        process_locks: Option<Arc<dyn ProcessLockService>>,
+    ) -> Self {
         let scopes = DashMap::new();
         for t in ctx.targets {
             scopes.insert(t.scope.clone(), t);
@@ -103,6 +137,22 @@ impl InternxtFsImpl {
             gid,
             statfs_cache: Mutex::new(None),
             options,
+            process_locks,
+        }
+    }
+
+    pub(crate) async fn acquire_scope_operation_lock(
+        &self,
+        scope: &str,
+    ) -> drive_api::app_error::Result<Option<Box<dyn ProcessLockGuard>>> {
+        let Some(process_locks) = &self.process_locks else {
+            return Ok(None);
+        };
+        loop {
+            if let Some(guard) = process_locks.try_lock(&scope_operation_lock_name(scope))? {
+                return Ok(Some(guard));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
 

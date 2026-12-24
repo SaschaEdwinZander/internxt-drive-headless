@@ -16,6 +16,7 @@ pub trait BlockCache: Send + Sync {
         mnemonic: &str,
         bucket_id: &str,
         file_id: &str,
+        version: &str,
         total_size: u64,
         offset: u64,
         len: usize,

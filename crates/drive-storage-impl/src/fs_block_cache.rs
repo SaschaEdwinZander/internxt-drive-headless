@@ -4,6 +4,7 @@ use drive_api::app_error::Result;
 use drive_api::block_cache::BlockCache;
 use drive_api::domain_model::{BridgeCredentials, DownloadShard};
 use drive_api::storage_bridge::StorageBridge;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -20,7 +21,7 @@ struct CachedDownloadInfo {
     shards: Vec<DownloadShard>,
 }
 
-type InFlightMap = DashMap<(String, u64), Arc<Mutex<()>>>;
+type InFlightMap = DashMap<(String, String, String, u64), Arc<Mutex<()>>>;
 
 #[derive(Clone)]
 pub struct BlockCacheImpl {
@@ -29,7 +30,7 @@ pub struct BlockCacheImpl {
     prefetch_blocks: usize,
     max_bytes: u64,
     in_flight: Arc<InFlightMap>,
-    info_cache: Arc<DashMap<String, CachedDownloadInfo>>,
+    info_cache: Arc<DashMap<(String, String, String), CachedDownloadInfo>>,
     evict_lock: Arc<Mutex<()>>,
 }
 
@@ -65,9 +66,20 @@ impl BlockCacheImpl {
             .collect()
     }
 
-    fn block_path(&self, file_id: &str, block_idx: u64) -> PathBuf {
+    fn block_path(&self, bucket_id: &str, file_id: &str, version: &str, block_idx: u64) -> PathBuf {
         let key = Self::safe_file_key(file_id);
-        self.cache_dir.join(format!("{key}_{block_idx}.blk"))
+        let version_key = Self::version_key(bucket_id, file_id, version);
+        self.cache_dir
+            .join(format!("{key}_{version_key}_{block_idx}.blk"))
+    }
+
+    fn version_key(bucket_id: &str, file_id: &str, version: &str) -> String {
+        let digest = Sha256::digest(format!("{bucket_id}\0{file_id}\0{version}").as_bytes());
+        digest
+            .iter()
+            .take(16)
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     async fn get_download_info_cached(
@@ -76,10 +88,16 @@ impl BlockCacheImpl {
         creds: &BridgeCredentials,
         bucket_id: &str,
         file_id: &str,
+        version: &str,
         force_refresh: bool,
     ) -> Result<(String, u64, Vec<DownloadShard>)> {
+        let cache_key = (
+            bucket_id.to_string(),
+            file_id.to_string(),
+            version.to_string(),
+        );
         if !force_refresh
-            && let Some(entry) = self.info_cache.get(file_id)
+            && let Some(entry) = self.info_cache.get(&cache_key)
             && entry.fetched_at.elapsed() < INFO_CACHE_TTL
         {
             return Ok((
@@ -91,7 +109,7 @@ impl BlockCacheImpl {
         let (index_hex, total_size, shards) =
             bridge.get_download_info(creds, bucket_id, file_id).await?;
         self.info_cache.insert(
-            file_id.to_string(),
+            cache_key,
             CachedDownloadInfo {
                 fetched_at: Instant::now(),
                 index_hex: index_hex.clone(),
@@ -110,25 +128,36 @@ impl BlockCacheImpl {
         mnemonic: &str,
         bucket_id: &str,
         file_id: &str,
+        version: &str,
         block_idx: u64,
         block_start: u64,
         block_expected_len: usize,
     ) -> Result<Vec<u8>> {
-        let path = self.block_path(file_id, block_idx);
+        let path = self.block_path(bucket_id, file_id, version, block_idx);
         if let Some(bytes) = try_read_exact_block(&path, block_expected_len).await {
             return Ok(bytes);
         }
 
         let lock = self
             .in_flight
-            .entry((file_id.to_string(), block_idx))
+            .entry((
+                bucket_id.to_string(),
+                file_id.to_string(),
+                version.to_string(),
+                block_idx,
+            ))
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone();
         let _guard = lock.lock().await;
 
         // Re-check after acquiring lock in case another task just populated it
         if let Some(bytes) = try_read_exact_block(&path, block_expected_len).await {
-            self.in_flight.remove(&(file_id.to_string(), block_idx));
+            self.in_flight.remove(&(
+                bucket_id.to_string(),
+                file_id.to_string(),
+                version.to_string(),
+                block_idx,
+            ));
             return Ok(bytes);
         }
 
@@ -139,6 +168,7 @@ impl BlockCacheImpl {
                 mnemonic,
                 bucket_id,
                 file_id,
+                version,
                 block_start,
                 block_expected_len,
             )
@@ -147,14 +177,20 @@ impl BlockCacheImpl {
         let data = match res {
             Ok(d) => d,
             Err(e) => {
-                self.in_flight.remove(&(file_id.to_string(), block_idx));
+                self.in_flight.remove(&(
+                    bucket_id.to_string(),
+                    file_id.to_string(),
+                    version.to_string(),
+                    block_idx,
+                ));
                 return Err(e);
             }
         };
 
         let tmp_name = format!(
-            ".{}_{}_{}.tmp",
+            ".{}_{}_{}_{}.tmp",
             Self::safe_file_key(file_id),
+            Self::version_key(bucket_id, file_id, version),
             block_idx,
             rand::random::<u32>()
         );
@@ -167,7 +203,12 @@ impl BlockCacheImpl {
             let _ = tokio::fs::remove_file(&tmp_path).await;
         }
 
-        self.in_flight.remove(&(file_id.to_string(), block_idx));
+        self.in_flight.remove(&(
+            bucket_id.to_string(),
+            file_id.to_string(),
+            version.to_string(),
+            block_idx,
+        ));
 
         let cache = self.clone();
         tokio::spawn(async move {
@@ -185,11 +226,12 @@ impl BlockCacheImpl {
         mnemonic: &str,
         bucket_id: &str,
         file_id: &str,
+        version: &str,
         block_start: u64,
         block_expected_len: usize,
     ) -> Result<Vec<u8>> {
         let (index_hex, total_size, shards) = self
-            .get_download_info_cached(bridge, creds, bucket_id, file_id, false)
+            .get_download_info_cached(bridge, creds, bucket_id, file_id, version, false)
             .await?;
 
         match bridge
@@ -208,7 +250,7 @@ impl BlockCacheImpl {
             Err(first_err) => {
                 debug!(file_id, error = %first_err, "Retrying block fetch after refreshing Bridge /info");
                 let (index_hex, total_size, shards) = self
-                    .get_download_info_cached(bridge, creds, bucket_id, file_id, true)
+                    .get_download_info_cached(bridge, creds, bucket_id, file_id, version, true)
                     .await?;
                 bridge
                     .download_range_with_info(
@@ -270,7 +312,8 @@ impl BlockCacheImpl {
 #[async_trait]
 impl BlockCache for BlockCacheImpl {
     fn invalidate_file(&self, file_id: &str) {
-        self.info_cache.remove(file_id);
+        self.info_cache
+            .retain(|(_, cached_file_id, _), _| cached_file_id != file_id);
         let prefix = format!("{}_", Self::safe_file_key(file_id));
         if let Ok(entries) = std::fs::read_dir(&self.cache_dir) {
             for entry in entries.flatten() {
@@ -292,6 +335,7 @@ impl BlockCache for BlockCacheImpl {
         mnemonic: &str,
         bucket_id: &str,
         file_id: &str,
+        version: &str,
         total_size: u64,
         offset: u64,
         len: usize,
@@ -320,6 +364,7 @@ impl BlockCache for BlockCacheImpl {
                     mnemonic,
                     bucket_id,
                     file_id,
+                    version,
                     block_idx,
                     block_start,
                     block_expected_len,
@@ -338,11 +383,16 @@ impl BlockCache for BlockCacheImpl {
         if self.prefetch_blocks > 0 && last_block + 1 < total_blocks {
             let max_prefetch = (last_block + 1 + self.prefetch_blocks as u64).min(total_blocks);
             for next_idx in (last_block + 1)..max_prefetch {
-                let b_path = self.block_path(file_id, next_idx);
+                let b_path = self.block_path(bucket_id, file_id, version, next_idx);
                 if b_path.exists() {
                     continue;
                 }
-                let key = (file_id.to_string(), next_idx);
+                let key = (
+                    bucket_id.to_string(),
+                    file_id.to_string(),
+                    version.to_string(),
+                    next_idx,
+                );
                 if self.in_flight.contains_key(&key) {
                     continue;
                 }
@@ -352,6 +402,7 @@ impl BlockCache for BlockCacheImpl {
                 let mnemonic = mnemonic.to_string();
                 let bucket_id = bucket_id.to_string();
                 let file_id = file_id.to_string();
+                let version = version.to_string();
                 let block_start = next_idx * bs;
                 let block_len = bs.min(total_size - block_start) as usize;
 
@@ -363,6 +414,7 @@ impl BlockCache for BlockCacheImpl {
                             &mnemonic,
                             &bucket_id,
                             &file_id,
+                            &version,
                             next_idx,
                             block_start,
                             block_len,
@@ -404,6 +456,16 @@ mod tests {
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     const MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    #[test]
+    fn block_cache_path_changes_when_content_version_changes() {
+        let temp = TempDir::new().unwrap();
+        let cache = BlockCacheImpl::new(temp.path().to_path_buf(), 65536, 0, 0).unwrap();
+
+        let original = cache.block_path("bucket", "file", "updated-1:10", 0);
+        let updated = cache.block_path("bucket", "file", "updated-2:10", 0);
+        assert_ne!(original, updated);
+    }
 
     #[tokio::test]
     async fn caches_blocks_and_serves_unaligned_multi_block_reads() {
@@ -484,6 +546,7 @@ mod tests {
                 MNEMONIC,
                 bucket_id,
                 file_id,
+                "v1",
                 plaintext.len() as u64,
                 offset,
                 len,
@@ -500,6 +563,7 @@ mod tests {
                 MNEMONIC,
                 bucket_id,
                 file_id,
+                "v1",
                 plaintext.len() as u64,
                 offset,
                 len,
@@ -517,6 +581,7 @@ mod tests {
                     MNEMONIC,
                     bucket_id,
                     file_id,
+                    "v1",
                     0,
                     0,
                     10
@@ -533,6 +598,7 @@ mod tests {
                     MNEMONIC,
                     bucket_id,
                     file_id,
+                    "v1",
                     plaintext.len() as u64,
                     plaintext.len() as u64,
                     10

@@ -17,6 +17,11 @@ pub async fn migrate(pool: &SqlitePool) -> Result<()> {
             updated_at TEXT NOT NULL,
             PRIMARY KEY (scope, uuid)
         );
+        CREATE TABLE IF NOT EXISTS drive_index_identity (
+            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+            user_id TEXT NOT NULL,
+            personal_root_uuid TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_drive_folder_parent
             ON drive_folder (scope, parent_uuid, status, plain_name);
 

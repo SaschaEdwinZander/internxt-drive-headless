@@ -25,6 +25,7 @@ struct StagedSession {
     existing_uuid: Option<String>,
     existing_file_id: Option<String>,
     existing_bucket: Option<String>,
+    base_version: Option<StagedFileVersion>,
     temp_path: PathBuf,
     file: Option<tokio::fs::File>,
     hydrated: bool,
@@ -32,6 +33,33 @@ struct StagedSession {
     size: u64,
     reserved_bytes: u64,
     mtime: SystemTime,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct StagedFileVersion {
+    file_id: String,
+    folder_uuid: String,
+    full_name: String,
+    bucket: String,
+    size: i64,
+    status: String,
+    modification_time: String,
+    updated_at: String,
+}
+
+impl From<&FileRecord> for StagedFileVersion {
+    fn from(file: &FileRecord) -> Self {
+        Self {
+            file_id: file.file_id.clone(),
+            folder_uuid: file.folder_uuid.clone(),
+            full_name: file.full_name(),
+            bucket: file.bucket.clone(),
+            size: file.size,
+            status: file.status.clone(),
+            modification_time: file.modification_time.clone(),
+            updated_at: file.updated_at.clone(),
+        }
+    }
 }
 
 struct SessionEntry {
@@ -223,6 +251,7 @@ impl WriteStaging for WriteStagingImpl {
             existing_uuid: None,
             existing_file_id: None,
             existing_bucket: None,
+            base_version: None,
             temp_path,
             file: Some(file),
             hydrated: true,
@@ -269,6 +298,7 @@ impl WriteStaging for WriteStagingImpl {
                 Some(file.file_id.clone())
             },
             existing_bucket: Some(file.bucket.clone()),
+            base_version: Some(StagedFileVersion::from(file)),
             temp_path,
             file: open_file,
             hydrated,
@@ -383,6 +413,14 @@ impl WriteStaging for WriteStagingImpl {
                 .to_string();
             let total_size = s.size;
             let fid = fid.clone();
+            let version = format!(
+                "{}:{}",
+                s.base_version
+                    .as_ref()
+                    .map(|base| base.updated_at.as_str())
+                    .unwrap_or_default(),
+                total_size
+            );
             drop(s);
             return read_cache
                 .read_range(
@@ -391,6 +429,7 @@ impl WriteStaging for WriteStagingImpl {
                     &target.mnemonic,
                     &bucket,
                     &fid,
+                    &version,
                     total_size,
                     offset,
                     len,
@@ -428,6 +467,7 @@ impl WriteStaging for WriteStagingImpl {
         if target.read_only {
             return Err(AppError::InvalidPath("Scope is read-only".into()));
         }
+
         let end = offset.saturating_add(data.len() as u64);
         let initial_desired = {
             let lock = self.get_lock(session_id)?;
@@ -512,6 +552,29 @@ impl WriteStaging for WriteStagingImpl {
             return Err(AppError::InvalidPath("Scope is read-only".into()));
         }
 
+        if let Some(existing_uuid) = &s.existing_uuid {
+            let current = repo.get_file(&s.scope, existing_uuid).await?;
+            if current.as_ref().map(StagedFileVersion::from) != s.base_version {
+                return Err(AppError::Api {
+                    status: 409,
+                    message: "File changed after this write was opened; refresh and retry".into(),
+                });
+            }
+        } else if repo
+            .find_child_file(&s.scope, &s.folder_uuid, &s.file_name)
+            .await?
+            .is_some()
+            || repo
+                .find_child_folder(&s.scope, &s.folder_uuid, &s.file_name)
+                .await?
+                .is_some()
+        {
+            return Err(AppError::Api {
+                status: 409,
+                message: "A file with this name was created after this write was opened".into(),
+            });
+        }
+
         if let Some(ref mut f) = s.file {
             f.flush().await?;
         }
@@ -592,6 +655,11 @@ impl WriteStaging for WriteStagingImpl {
             s.existing_bucket = Some(dto.bucket.clone());
             s.size = dto.size;
             s.dirty = false;
+            s.base_version = repo
+                .get_file(&s.scope, &dto.uuid)
+                .await?
+                .as_ref()
+                .map(StagedFileVersion::from);
             dto
         } else {
             let (plain_name, ext) = split_filename(&s.file_name);
@@ -614,6 +682,11 @@ impl WriteStaging for WriteStagingImpl {
             s.existing_bucket = Some(dto.bucket.clone());
             s.size = dto.size;
             s.dirty = false;
+            s.base_version = repo
+                .get_file(&s.scope, &dto.uuid)
+                .await?
+                .as_ref()
+                .map(StagedFileVersion::from);
             dto
         };
 
@@ -852,6 +925,82 @@ mod tests {
             .unwrap();
         assert_eq!(ov.size, 5);
         mgr.close_session(sid3).await;
+    }
+
+    #[tokio::test]
+    async fn refuses_to_commit_when_another_writer_changed_the_file() {
+        let server = MockServer::start().await;
+        let bucket_id = "bbbbbbbbbbbbbbbbbbbbbbbb";
+        let cfg = AppConfig {
+            drive_url: server.uri(),
+            bridge_url: server.uri(),
+            ..Default::default()
+        };
+        let target = ScopeTarget {
+            scope: SCOPE_PERSONAL.into(),
+            root_uuid: "root-1".into(),
+            bucket: bucket_id.into(),
+            workspace_id: None,
+            drive_client: Arc::new(DriveClientImpl::new(&cfg, Some("tok".into())).unwrap()),
+            bridge_client: Arc::new(StorageBridgeImpl::new(&cfg, None).unwrap()),
+            bridge_creds: BridgeCredentials {
+                bridge_user: "u".into(),
+                bridge_pass: "p".into(),
+            },
+            mnemonic: MNEMONIC.into(),
+            read_only: false,
+        };
+        let repo = MetadataRepositoryImpl::open_in_memory().await.unwrap();
+        repo.seed_root(SCOPE_PERSONAL, "root-1", "Root")
+            .await
+            .unwrap();
+        let original = FileSyncDto {
+            uuid: "file-1".into(),
+            file_id: Some("bridge-old".into()),
+            r#type: "txt".into(),
+            size: 3,
+            bucket: bucket_id.into(),
+            folder_uuid: "root-1".into(),
+            user_id: 1,
+            modification_time: Some("2026-01-01T00:00:00Z".into()),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            plain_name: "file".into(),
+            status: DriveItemStatus::Exists,
+        };
+        repo.upsert_files(SCOPE_PERSONAL, std::slice::from_ref(&original))
+            .await
+            .unwrap();
+        let original_record = repo
+            .get_file(SCOPE_PERSONAL, "file-1")
+            .await
+            .unwrap()
+            .unwrap();
+
+        let temp = TempDir::new().unwrap();
+        let cache = BlockCacheImpl::new(temp.path().join("blocks"), 65536, 0, 1024).unwrap();
+        let staging = WriteStagingImpl::new(temp.path().join("staging"), 1).unwrap();
+        let session_id = staging.open_existing(&original_record, true).await.unwrap();
+        staging
+            .write(session_id, &target, 0, b"replacement")
+            .await
+            .unwrap();
+
+        let mut concurrent_update = original;
+        concurrent_update.file_id = Some("bridge-new".into());
+        concurrent_update.size = 11;
+        concurrent_update.updated_at = "2026-01-02T00:00:00Z".into();
+        repo.upsert_files(SCOPE_PERSONAL, &[concurrent_update])
+            .await
+            .unwrap();
+
+        let error = staging
+            .commit(session_id, &target, &repo, &cache)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::Api { status: 409, .. }));
+        assert!(server.received_requests().await.unwrap().is_empty());
+        staging.close_session(session_id).await;
     }
 
     #[tokio::test]
