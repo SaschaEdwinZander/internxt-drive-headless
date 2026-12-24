@@ -36,6 +36,9 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Check build without default features
+        run: cargo check --no-default-features --locked
+
       - name: Run tests
         run: cargo test --locked
 
@@ -159,8 +162,10 @@ jobs:
             grep -Eq "^[[:space:]]*user_allow_other([[:space:]]|$)" /etc/fuse.conf
             test -f /usr/lib/systemd/system/internxt-drive-headless-mount.service
             test -f /usr/lib/systemd/system/internxt-drive-headless-mcp.service
+            test -f /usr/lib/systemd/system/internxt-drive-headless-webdav.service
             test -f /etc/internxt-drive-headless/mount.env
             test -f /etc/internxt-drive-headless/mcp.env
+            test -f /etc/internxt-drive-headless/webdav.env
             apt-get remove -y internxt-drive-headless
             test ! -e /usr/bin/internxt-drive-headless
           '
@@ -176,8 +181,10 @@ jobs:
             grep -Eq "^[[:space:]]*user_allow_other([[:space:]]|$)" /etc/fuse.conf
             test -f /usr/lib/systemd/system/internxt-drive-headless-mount.service
             test -f /usr/lib/systemd/system/internxt-drive-headless-mcp.service
+            test -f /usr/lib/systemd/system/internxt-drive-headless-webdav.service
             test -f /etc/internxt-drive-headless/mount.env
             test -f /etc/internxt-drive-headless/mcp.env
+            test -f /etc/internxt-drive-headless/webdav.env
             dnf remove -y internxt-drive-headless
             test ! -e /usr/bin/internxt-drive-headless
           '
@@ -194,8 +201,10 @@ jobs:
             grep -Eq "^[[:space:]]*user_allow_other([[:space:]]|$)" /etc/fuse.conf
             test -f /usr/lib/systemd/system/internxt-drive-headless-mount.service
             test -f /usr/lib/systemd/system/internxt-drive-headless-mcp.service
+            test -f /usr/lib/systemd/system/internxt-drive-headless-webdav.service
             test -f /etc/internxt-drive-headless/mount.env
             test -f /etc/internxt-drive-headless/mcp.env
+            test -f /etc/internxt-drive-headless/webdav.env
             pacman -R --noconfirm internxt-drive-headless
             test ! -e /usr/bin/internxt-drive-headless
           '

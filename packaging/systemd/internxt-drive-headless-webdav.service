@@ -1,0 +1,23 @@
+[Unit]
+Description=Internxt Drive Headless WebDAV Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=internxt
+Group=internxt
+Environment=HOME=/var/lib/internxt-drive-headless
+Environment=RUST_LOG=info
+Environment=WEBDAV_BIND=127.0.0.1:3005
+EnvironmentFile=-/etc/internxt-drive-headless/webdav.env
+ExecStart=/usr/bin/internxt-drive-headless $GLOBAL_ARGS webdav $WEBDAV_ARGS
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

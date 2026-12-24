@@ -5,7 +5,7 @@ version: "${PACKAGE_VERSION}"
 section: "utils"
 priority: "optional"
 maintainer: "Sascha Edwin Zander <9741282+SaschaEdwinZander@users.noreply.github.com>"
-description: "Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server"
+description: "Headless Rust Internxt Drive client with native Linux FUSE mount, WebDAV, and MCP servers"
 homepage: "https://github.com/SaschaEdwinZander/internxt-drive-headless"
 license: "AGPL-3.0-or-later"
 
@@ -28,6 +28,11 @@ contents:
     file_info:
       mode: 0644
 
+  - src: "packaging/systemd/internxt-drive-headless-webdav.service"
+    dst: "/usr/lib/systemd/system/internxt-drive-headless-webdav.service"
+    file_info:
+      mode: 0644
+
   - src: "packaging/config/mount.env"
     dst: "/etc/internxt-drive-headless/mount.env"
     type: "config|noreplace"
@@ -36,6 +41,12 @@ contents:
 
   - src: "packaging/config/mcp.env"
     dst: "/etc/internxt-drive-headless/mcp.env"
+    type: "config|noreplace"
+    file_info:
+      mode: 0640
+
+  - src: "packaging/config/webdav.env"
+    dst: "/etc/internxt-drive-headless/webdav.env"
     type: "config|noreplace"
     file_info:
       mode: 0640

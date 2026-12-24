@@ -32,7 +32,7 @@ RUN if [ -n "$INTERNXT_DRIVE_HEADLESS_VERSION" ]; then export INTERNXT_DRIVE_HEA
 FROM docker.io/library/rockylinux:9-minimal@sha256:a406c7ac6e6e07e390e3168ba5ec5a76de7c35e9c8ba23331a78ed684f6c6097
 
 LABEL org.opencontainers.image.title="internxt-drive-headless" \
-      org.opencontainers.image.description="Headless Rust Internxt Drive client with native Linux FUSE mount and MCP server" \
+      org.opencontainers.image.description="Headless Rust Internxt Drive client with native Linux FUSE mount, WebDAV, and MCP servers" \
       org.opencontainers.image.source="https://github.com/SaschaEdwinZander/internxt-drive-headless" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 
@@ -58,6 +58,9 @@ ENV HOME=/root \
     MCP_ENABLE_WRITING=false \
     MCP_ALLOW_DESTRUCTIVE=false \
     MCP_MAX_READ_BYTES=1048576 \
+    WEBDAV_BIND=0.0.0.0:3005 \
+    WEBDAV_ENABLE_WRITING=false \
+    WEBDAV_NO_AUTH=false \
     RUST_LOG=info
 
 COPY --from=builder /build/target/release/internxt-drive-headless /usr/local/bin/internxt-drive-headless
@@ -80,7 +83,7 @@ RUN chmod 755 /usr/local/bin/internxt-drive-headless /usr/local/bin/docker-entry
         /var/lib/internxt-drive-headless/.cache/internxt-drive-headless \
     && chown -R 10001:10001 /var/lib/internxt-drive-headless
 
-EXPOSE 8080
+EXPOSE 8080 3005
 
 VOLUME ["/root/internxt"]
 
