@@ -1,0 +1,18 @@
+[Unit]
+Description=Internxt Drive WebDAV
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=RUST_LOG=info
+EnvironmentFile=%h/.config/internxt-drive-headless/webdav.env
+ExecStart=%h/.local/bin/internxt-drive-headless $GLOBAL_ARGS webdav $WEBDAV_ARGS
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

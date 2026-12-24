@@ -7,7 +7,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use tracing::warn;
 
-fn write_file_atomic_0600(path: &Path, content: &[u8]) -> Result<()> {
+fn write_file_atomic_0600(path: &Path, content: &[u8], shared: bool) -> Result<()> {
     let parent = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => {
             std::fs::create_dir_all(p)?;
@@ -42,6 +42,10 @@ fn write_file_atomic_0600(path: &Path, content: &[u8]) -> Result<()> {
         tmp_file.sync_all()?;
         // Ensure exact 0600 even under restrictive or unusual umask/ACL settings
         tmp_file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        if shared {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            fchown(&tmp_file, Some(parent.metadata()?.uid()), None)?;
+        }
         Ok(())
     })();
 
@@ -102,7 +106,11 @@ impl CredentialsStore for CredentialsStoreImpl {
         self.paths.ensure_dirs()?;
         let json = serde_json::to_string_pretty(creds)
             .map_err(|e| AppError::Auth(format!("Failed to serialize credentials: {e}")))?;
-        write_file_atomic_0600(&self.paths.credentials_file, json.as_bytes())?;
+        write_file_atomic_0600(
+            &self.paths.credentials_file,
+            json.as_bytes(),
+            std::env::var("INTERNXT_SHARED_VOLUME").as_deref() == Ok("1"),
+        )?;
         Ok(())
     }
 
@@ -132,7 +140,7 @@ impl CredentialsFileStore for CredentialsFileStoreImpl {
         let json = serde_json::to_string_pretty(doc).map_err(|e| {
             AppError::Auth(format!("Failed to serialize encrypted credentials: {e}"))
         })?;
-        write_file_atomic_0600(path, json.as_bytes())?;
+        write_file_atomic_0600(path, json.as_bytes(), false)?;
         Ok(())
     }
 

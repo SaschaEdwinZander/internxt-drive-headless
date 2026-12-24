@@ -22,6 +22,7 @@ default-members = [
     "crates/drive-storage-impl",
     "crates/drive-fuse-impl",
     "crates/drive-mcp-impl",
+    "crates/drive-webdav-impl",
 ]
 
 [workspace.package]
@@ -32,7 +33,12 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/SaschaEdwinZander/internxt-drive-headless"
 publish = false
 
+[features]
+default = ["webdav"]
+webdav = ["dep:drive-webdav-impl"]
+
 [dependencies]
+drive-webdav-impl = { path = "crates/drive-webdav-impl", optional = true }
 drive-api = { path = "crates/drive-api" }
 drive-impl = { path = "crates/drive-impl" }
 drive-http-impl = { path = "crates/drive-http-impl" }
@@ -41,6 +47,7 @@ drive-storage-impl = { path = "crates/drive-storage-impl" }
 drive-fuse-impl = { path = "crates/drive-fuse-impl" }
 drive-mcp-impl = { path = "crates/drive-mcp-impl" }
 
+async-trait = "0.1"
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive", "env"] }
 rpassword = "7"

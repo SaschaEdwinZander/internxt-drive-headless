@@ -10,6 +10,7 @@ use drive_api::drive_client::{DriveClient, TokenRefresher};
 use drive_api::jwt_token::{
     TokenStatus, decode_jwt_claims, evaluate_token_status, now_unix_secs, seconds_until_refresh,
 };
+use drive_api::process_lock::{ProcessLockGuard, ProcessLockService};
 use drive_api::service::AuthService;
 use drive_api::stored_credentials::{
     LoginCheckResult, StoredCredentials, UserProfile, parse_sso_deeplink,
@@ -27,6 +28,7 @@ pub struct AuthServiceImpl {
     credentials_store: Arc<dyn CredentialsStore>,
     credentials_file_store: Arc<dyn CredentialsFileStore>,
     credentials_secret_file: Option<PathBuf>,
+    process_locks: Option<Arc<dyn ProcessLockService>>,
 }
 
 impl AuthServiceImpl {
@@ -42,12 +44,30 @@ impl AuthServiceImpl {
             credentials_store,
             credentials_file_store,
             credentials_secret_file: None,
+            process_locks: None,
         }
     }
 
     pub fn with_credentials_secret_file(mut self, secret_file: Option<PathBuf>) -> Self {
         self.credentials_secret_file = secret_file;
         self
+    }
+
+    pub fn with_process_locks(mut self, process_locks: Arc<dyn ProcessLockService>) -> Self {
+        self.process_locks = Some(process_locks);
+        self
+    }
+
+    async fn acquire_refresh_lock(&self) -> Result<Option<Box<dyn ProcessLockGuard>>> {
+        let Some(process_locks) = &self.process_locks else {
+            return Ok(None);
+        };
+        loop {
+            if let Some(guard) = process_locks.try_lock("credentials-refresh")? {
+                return Ok(Some(guard));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     async fn refresh_or_relogin_locked(
@@ -281,6 +301,30 @@ impl AuthService for AuthServiceImpl {
         creds: &mut StoredCredentials,
         force: bool,
     ) -> Result<bool> {
+        let _process_lock = self.acquire_refresh_lock().await?;
+        let original_user_id = creds.user.user_id.clone();
+        match self.credentials_store.load() {
+            Ok(latest) => {
+                if latest.user.user_id != original_user_id {
+                    return Err(AppError::Auth(
+                        "Credentials changed to a different account while refreshing the token"
+                            .into(),
+                    ));
+                }
+                if latest.new_token != creds.new_token {
+                    *creds = latest;
+                    client.set_token(creds.new_token.clone()).await;
+                    if evaluate_token_status(&creds.new_token, now_unix_secs())
+                        == TokenStatus::Valid
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+            Err(AppError::NotAuthenticated) => {}
+            Err(error) => return Err(error),
+        }
+
         let status = evaluate_token_status(&creds.new_token, now_unix_secs());
         match status {
             TokenStatus::Invalid => return Err(AppError::Auth("Stored token is invalid".into())),
@@ -471,6 +515,52 @@ mod tests {
         let h = b64url(br#"{"alg":"HS256","typ":"JWT"}"#);
         let p = b64url(format!(r#"{{"iat":{iat},"exp":{exp}}}"#).as_bytes());
         format!("{h}.{p}.sig")
+    }
+
+    #[tokio::test]
+    async fn uses_token_refreshed_by_another_process_instead_of_refreshing_again() {
+        let server = MockServer::start().await;
+        let cfg = AppConfig {
+            drive_url: server.uri(),
+            ..Default::default()
+        };
+        let now = now_unix_secs();
+        let old_token = make_jwt(now - 10_000, now + 100);
+        let latest_token = make_jwt(now - 60, now + 86_400);
+        let store = Arc::new(MemCredStore::default());
+        let credentials = StoredCredentials {
+            new_token: latest_token.clone(),
+            mnemonic: MNEMONIC.into(),
+            private_key: None,
+            user: UserProfile {
+                email: "user@example.com".into(),
+                user_id: "user-1".into(),
+                uuid: "uuid-1".into(),
+                bridge_user: "bridge-user".into(),
+                bucket: "bucket".into(),
+                backups_bucket: None,
+                root_folder_id: "root-1".into(),
+            },
+        };
+        store.save(&credentials).unwrap();
+        let auth = AuthServiceImpl::new(
+            cfg.clone(),
+            Arc::new(DriveClientImpl::new(&cfg, None).unwrap()),
+            store,
+            Arc::new(MemCredFileStore::default()),
+        );
+        let client = DriveClientImpl::new(&cfg, Some(old_token.clone())).unwrap();
+        let mut stale_credentials = credentials;
+        stale_credentials.new_token = old_token;
+
+        assert!(
+            !auth
+                .refresh_credentials_if_needed(&client, &mut stale_credentials, true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(stale_credentials.new_token, latest_token);
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -287,6 +287,28 @@ mod tests {
     struct DummyDrive;
     #[async_trait]
     impl DriveService for DummyDrive {
+        async fn move_path(
+            &self,
+            _: &StoredCredentials,
+            _: &dyn DriveClient,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: bool,
+        ) -> drive_api::app_error::Result<()> {
+            unreachable!()
+        }
+        async fn copy_path(
+            &self,
+            _: &StoredCredentials,
+            _: &dyn DriveClient,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: bool,
+        ) -> drive_api::app_error::Result<()> {
+            unreachable!()
+        }
         async fn status(
             &self,
             c: &StoredCredentials,

@@ -1,15 +1,13 @@
+use crate::adapter_session::AdapterSession;
 use crate::app_wiring::AppWiring;
 use crate::daemon_process::write_ready_signal;
 use drive_api::app_config::AppConfig;
 use drive_api::app_error::{AppError, Result};
-use drive_api::domain_model::ScopeTarget;
 use drive_fuse_impl::{FuseMountOptions, InternxtFsImpl};
 use fuser::{Config as FuseConfig, MountOption, SessionACL};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::RwLock;
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
 #[derive(Debug, Clone)]
 pub struct MountOptions {
@@ -86,65 +84,16 @@ async fn cmd_mount(wiring: &AppWiring, opts: &MountOptions) -> Result<()> {
     let effective_config = opts.apply_to_config(&wiring.config);
     let effective_wiring = wiring.with_config(effective_config)?;
 
-    let (creds, client) = effective_wiring
-        .auth_service
-        .load_authenticated_session(opts.credentials_file.as_deref())
-        .await?;
-
-    let creds_arc = Arc::new(RwLock::new(creds.clone()));
-    let refresher = effective_wiring.auth_service.make_token_refresher(
-        client.clone(),
-        creds_arc.clone(),
-        opts.credentials_file.clone(),
-    );
-    client.set_token_refresher(refresher).await;
-
-    let services = effective_wiring.open_drive_services().await?;
+    let session = AdapterSession::start(
+        &effective_wiring,
+        opts.credentials_file.as_deref(),
+        opts.workspace.as_deref(),
+        opts.no_backups,
+    )
+    .await?;
+    let services = &session.services;
     let (read_cache, temp_write) = effective_wiring.open_mount_storage()?;
-
-    let ctx = services
-        .mount_service
-        .prepare_mount_context(
-            &creds,
-            client.as_ref(),
-            opts.workspace.as_deref(),
-            opts.no_backups,
-        )
-        .await?;
-
-    let sync_targets: Vec<ScopeTarget> = ctx
-        .targets
-        .iter()
-        .filter(|t| !t.read_only)
-        .cloned()
-        .collect();
-
-    let refresh_handle = effective_wiring.auth_service.spawn_token_refresh_loop(
-        client,
-        creds_arc,
-        opts.credentials_file.clone(),
-    );
-
-    let sync_interval = Duration::from_secs(effective_wiring.config.sync_interval_secs.max(10));
-    let sync_bg = services.sync_service.clone();
-    let sync_handle = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(sync_interval).await;
-            for t in &sync_targets {
-                if let Err(e) = sync_bg
-                    .sync_scope(
-                        t.drive_client.as_ref(),
-                        &t.scope,
-                        &t.root_uuid,
-                        t.workspace_id.as_deref(),
-                    )
-                    .await
-                {
-                    warn!(scope = %t.scope, error = %e, "Periodic sync failed");
-                }
-            }
-        }
-    });
+    let ctx = session.context.clone();
 
     let fuse_options = FuseMountOptions {
         sync_on_close: effective_wiring.config.sync_on_close,
@@ -166,13 +115,14 @@ async fn cmd_mount(wiring: &AppWiring, opts: &MountOptions) -> Result<()> {
     );
 
     let rt = tokio::runtime::Handle::current();
-    let fs = InternxtFsImpl::new_with_options(
+    let fs = InternxtFsImpl::new_with_options_and_process_locks(
         rt,
-        services.repo,
+        services.repo.clone(),
         read_cache,
         temp_write,
         ctx,
         fuse_options,
+        effective_wiring.process_locks.clone(),
     );
 
     let mut fuse_config = FuseConfig::default();
@@ -241,8 +191,6 @@ async fn cmd_mount(wiring: &AppWiring, opts: &MountOptions) -> Result<()> {
         Err(e) => error!(error = %e, "FUSE task panicked"),
     }
 
-    refresh_handle.abort();
-    sync_handle.abort();
     if let Some(pid_path) = opts.pid_file.as_deref() {
         let _ = std::fs::remove_file(pid_path);
     }

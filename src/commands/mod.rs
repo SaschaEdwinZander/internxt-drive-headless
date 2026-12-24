@@ -4,6 +4,8 @@ pub mod drive_command;
 pub mod mcp_command;
 pub mod mount_command;
 pub mod trash_command;
+#[cfg(feature = "webdav")]
+pub mod webdav_command;
 pub mod workspaces_command;
 
 use crate::app_wiring::AppWiring;
@@ -198,6 +200,10 @@ pub async fn dispatch(cli: Cli, wiring: &AppWiring) -> Result<()> {
         }
         Commands::Trash { action } => {
             trash_command::cmd_trash(wiring, action, credentials_file.as_deref()).await
+        }
+        #[cfg(feature = "webdav")]
+        Commands::Webdav(args) => {
+            webdav_command::run(wiring, args, credentials_file.as_deref()).await
         }
         Commands::Mcp {
             transport,
