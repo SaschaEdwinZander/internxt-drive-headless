@@ -13,6 +13,7 @@
   - `drive-storage-impl`: credentials store, block read cache, write staging
   - `drive-fuse-impl`: Linux FUSE filesystem
   - `drive-mcp-impl`: MCP server (`stdio` / `http`)
+  - `drive-webdav-impl`: optional WebDAV server adapter (enabled by default)
   - `src/`: CLI entrypoints, wiring (`app_wiring.rs`), daemon process
 - **Adding a new adapter/service or changing Linux packages, systemd units, AppImage, Docker** → update `systemd/`, `packaging/` (`nfpm.yaml`, `systemd/`, `config/`), `.env.example`, `docker-compose.yml`, `Dockerfile`, and `.github/workflows/ci.yml`.
 

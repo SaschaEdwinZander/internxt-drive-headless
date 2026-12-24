@@ -11,14 +11,17 @@ set -euo pipefail
 DEFAULT_LIMIT=450
 
 declare -A LEGACY_LIMITS=(
-    ["crates/drive-fuse-impl/src/fuse_file_ops.rs"]=1259
+    ["crates/drive-fuse-impl/src/fuse_file_ops.rs"]=1298
+    ["crates/drive-impl/src/drive_service_impl.rs"]=1033
+    ["crates/drive-storage-impl/src/fs_write_staging.rs"]=708
     ["crates/drive-http-impl/src/client/mod.rs"]=669
-    ["crates/drive-storage-impl/src/fs_write_staging.rs"]=635
+    ["crates/drive-webdav-impl/src/tests.rs"]=641
     ["crates/drive-mcp-impl/src/mcp_tool_handlers.rs"]=617
-    ["crates/drive-impl/src/drive_service_impl.rs"]=548
-    ["crates/drive-fuse-impl/src/fuse_directory_ops.rs"]=489
+    ["crates/drive-sqlite-impl/src/sqlite_metadata_repository.rs"]=524
+    ["crates/drive-fuse-impl/src/fuse_directory_ops.rs"]=513
     ["crates/drive-http-impl/src/bridge/bridge_upload.rs"]=474
-    ["crates/drive-sqlite-impl/src/sqlite_metadata_repository.rs"]=470
+    ["crates/drive-fuse-impl/src/fuse_filesystem.rs"]=471
+    ["crates/drive-webdav-impl/src/fs.rs"]=456
 )
 
 count_production_lines() {

@@ -24,8 +24,8 @@ This repository uses a **workspace-crate variant of Hexagonal Architecture (Port
 - **Driven Adapters — Outbound (`crates/drive-http-impl`, `crates/drive-sqlite-impl`, `crates/drive-storage-impl`):**
   - Implement `drive-api` outbound port traits only.
   - Never depend on `drive-impl` or driving adapter crates outside `[dev-dependencies]`.
-- **Driving Adapters — Inbound (`crates/drive-fuse-impl`, `crates/drive-mcp-impl`, and future optional adapters such as WebDAV behind Cargo features):**
-  - Translate external protocols (FUSE, MCP `stdio`/`http`, WebDAV, etc.) into calls on `drive-api` ports.
+- **Driving Adapters — Inbound (`crates/drive-fuse-impl`, `crates/drive-mcp-impl`, `crates/drive-webdav-impl`):**
+  - Translate external protocols (FUSE, MCP `stdio`/`http`, WebDAV — optional Cargo feature, enabled by default) into calls on `drive-api` ports.
   - Never depend on `drive-impl` or driven adapter crates outside `[dev-dependencies]`.
 - **Composition Root (`src/`):**
   - Holds CLI parsing (`cli_args.rs`), subcommand dispatch (`commands/`), daemon lifecycle (`daemon_process.rs`), and dependency wiring (`app_wiring.rs`).
@@ -38,6 +38,7 @@ flowchart LR
     CR["src/ (Composition Root)"]
     FUSE["drive-fuse-impl (Driving)"]
     MCP["drive-mcp-impl (Driving)"]
+    WEBDAV["drive-webdav-impl (Driving)"]
     IMPL["drive-impl (Application Core)"]
     API["drive-api (Domain & Ports)"]
     HTTP["drive-http-impl (Driven)"]
@@ -46,6 +47,7 @@ flowchart LR
 
     CR --> FUSE
     CR --> MCP
+    CR --> WEBDAV
     CR --> IMPL
     CR --> HTTP
     CR --> SQLITE
@@ -54,6 +56,7 @@ flowchart LR
 
     FUSE --> API
     MCP --> API
+    WEBDAV --> API
     IMPL --> API
     HTTP --> API
     SQLITE --> API
@@ -67,7 +70,7 @@ flowchart LR
 | `drive-api` | *(none)* | All other workspace crates |
 | `drive-impl` | `drive-api` | All driven and driving adapter crates |
 | Driven adapters (`drive-http-impl`, `drive-sqlite-impl`, `drive-storage-impl`) | `drive-api` | `drive-impl`, other adapters |
-| Driving adapters (`drive-fuse-impl`, `drive-mcp-impl`, future adapters) | `drive-api` | `drive-impl`, driven adapters, other driving adapters |
+| Driving adapters (`drive-fuse-impl`, `drive-mcp-impl`, `drive-webdav-impl`, future adapters) | `drive-api` | `drive-impl`, driven adapters, other driving adapters |
 | `src/` (composition root) | All workspace crates (for wiring only) | Must not implement domain/service traits or decorators |
 
 *Note:* `[dev-dependencies]` may pull in sibling adapters to build end-to-end integration tests with `wiremock` or in-memory SQLite.
