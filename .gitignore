@@ -1,6 +1,7 @@
 /target
 /dist
 /.idea/
+/.junie/
 /.vscode/
 *.log
 .env
