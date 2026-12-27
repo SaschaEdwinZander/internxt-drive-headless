@@ -96,6 +96,7 @@ pub struct BridgeCredentials {
 #[derive(Debug, Clone, Deserialize)]
 pub struct DownloadShard {
     pub index: usize,
+    #[serde(default)]
     pub size: u64,
     pub hash: String,
     pub url: String,

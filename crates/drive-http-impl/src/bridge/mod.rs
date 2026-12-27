@@ -563,4 +563,100 @@ mod tests {
         );
         assert_eq!(std::fs::read(&zero_dst).unwrap().len(), 0);
     }
+
+    #[tokio::test]
+    async fn parses_v2_info_response_without_shard_size() {
+        let server = MockServer::start().await;
+        let bucket_id = "dddddddddddddddddddddddd";
+        let cfg = AppConfig {
+            drive_url: server.uri(),
+            bridge_url: server.uri(),
+            ..Default::default()
+        };
+        let bridge = StorageBridgeImpl::new(&cfg, None).unwrap();
+        let creds = BridgeCredentials {
+            bridge_user: "u".into(),
+            bridge_pass: "p".into(),
+        };
+
+        let index_bytes = [0x22u8; 32];
+        let index_hex = hex::encode(index_bytes);
+        let iv: [u8; 16] = index_bytes[..16].try_into().unwrap();
+        let key = drive_api::crypto::file_key_derivation::generate_file_key(
+            MNEMONIC,
+            bucket_id,
+            &index_bytes,
+        )
+        .unwrap();
+        let plaintext = b"v2 bridge payload without per-shard size".to_vec();
+        let mut ciphertext = plaintext.clone();
+        drive_api::crypto::aes_ctr_cipher::CtrStreamCipher::new(&key, &iv)
+            .apply_in_place(&mut ciphertext);
+        let mut hasher = drive_api::crypto::file_key_derivation::ShardHasher::new();
+        hasher.update(&ciphertext);
+        let shard_hash = hasher.finalize_hex();
+
+        let shard_url = format!("{}/s3/v2-no-size", server.uri());
+        Mock::given(method("GET"))
+            .and(path(format!("/buckets/{bucket_id}/files/v2-fid/info")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "index": index_hex,
+                "bucket": bucket_id,
+                "mimetype": "application/octet-stream",
+                "created": "2026-11-25T18:03:59.063Z",
+                "version": 2,
+                "size": plaintext.len(),
+                "renewal": "2027-02-23T18:03:59.063Z",
+                "filename": "5c75ae06-a14d-446f-bf08-624ee4f2f7d9",
+                "id": "v2-fid",
+                "shards": [{
+                    "index": 0,
+                    "hash": shard_hash,
+                    "url": shard_url
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let ct_for_get = ciphertext.clone();
+        Mock::given(method("GET"))
+            .and(path("/s3/v2-no-size"))
+            .respond_with(move |req: &Request| {
+                if let Some(range) = req.headers.get("range").and_then(|v| v.to_str().ok()) {
+                    let spec = range.strip_prefix("bytes=").unwrap();
+                    let (a, b) = spec.split_once('-').unwrap();
+                    let start: usize = a.parse().unwrap();
+                    let end: usize = b.parse().unwrap();
+                    ResponseTemplate::new(206).set_body_bytes(ct_for_get[start..=end].to_vec())
+                } else {
+                    ResponseTemplate::new(200).set_body_bytes(ct_for_get.clone())
+                }
+            })
+            .mount(&server)
+            .await;
+
+        let (got_index, got_size, got_shards) = bridge
+            .get_download_info(&creds, bucket_id, "v2-fid")
+            .await
+            .unwrap();
+        assert_eq!(got_index, index_hex);
+        assert_eq!(got_size, plaintext.len() as u64);
+        assert_eq!(got_shards.len(), 1);
+        assert_eq!(got_shards[0].size, got_size);
+
+        let range = bridge
+            .download_range_with_info(MNEMONIC, bucket_id, &got_index, got_size, &got_shards, 3, 6)
+            .await
+            .unwrap();
+        assert_eq!(range, &plaintext[3..9]);
+
+        let tmp = TempDir::new().unwrap();
+        let dst = tmp.path().join("v2_out.bin");
+        let written = bridge
+            .download_to_file(&creds, MNEMONIC, bucket_id, "v2-fid", &dst)
+            .await
+            .unwrap();
+        assert_eq!(written, plaintext.len() as u64);
+        assert_eq!(std::fs::read(&dst).unwrap(), plaintext);
+    }
 }

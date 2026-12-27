@@ -41,6 +41,9 @@ impl StorageBridgeImpl {
         if parsed.version.unwrap_or(1) >= 2 && !parsed.shards.is_empty() {
             let mut shards = parsed.shards;
             shards.sort_by_key(|s| s.index);
+            if shards.len() == 1 && shards[0].size == 0 {
+                shards[0].size = parsed.size;
+            }
             return Ok((parsed.index, parsed.size, shards));
         }
 
