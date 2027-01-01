@@ -49,7 +49,7 @@ drive-mcp-impl = { path = "crates/drive-mcp-impl" }
 
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive", "env"] }
-rpassword = "7"
+rpassword = "8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 fuser = { version = "0.17", default-features = false }
