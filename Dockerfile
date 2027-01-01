@@ -1,4 +1,4 @@
-FROM docker.io/library/rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4 AS builder
+FROM docker.io/library/rockylinux:10@sha256:48fbd5632d0593a347f3a36b30ae857b3a4a66862a013be9d2ce47d1eb94d61c AS builder
 
 RUN dnf -y install --setopt=install_weak_deps=False --allowerasing \
         gcc \
@@ -29,7 +29,7 @@ RUN if [ -n "$INTERNXT_DRIVE_HEADLESS_VERSION" ]; then export INTERNXT_DRIVE_HEA
     && strip /build/target/release/internxt-drive-headless
 
 
-FROM docker.io/library/rockylinux:9-minimal@sha256:a406c7ac6e6e07e390e3168ba5ec5a76de7c35e9c8ba23331a78ed684f6c6097
+FROM docker.io/library/rockylinux:10-minimal@sha256:ebbe4974967270dceb6914ded7ae062d750faacf0d82ba10455c65376e00af9a
 
 LABEL org.opencontainers.image.title="internxt-drive-headless" \
       org.opencontainers.image.description="Headless Rust Internxt Drive client with native Linux FUSE mount, WebDAV, and MCP servers" \
